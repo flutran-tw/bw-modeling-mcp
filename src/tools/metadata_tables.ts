@@ -270,6 +270,27 @@ async function readTransformation(client: BwClient, tranId: string): Promise<str
   );
   const codeOf = new Map(sources);
 
+  // AMDP (SQLScript) routine bodies are not stored in RSAABAP. On HANA-runtime transformations
+  // they live inline in RSTRANSTEPSCRIPT.SCRIPT, keyed by the same CODEID that RSTRAN
+  // (start/end/expert) or RSTRANSTEPROUT (field) references. RSAABAP stays the first choice
+  // for ABAP routines; the script only fills bodies that are missing.
+  let scripts: Row[] = [];
+  try {
+    scripts = await queryTable(
+      client,
+      `SELECT ruleid, stepid, codeid, script FROM rstranstepscript WHERE ${scope}`,
+      100,
+    );
+  } catch (err) {
+    // Releases without the table keep whatever RSAABAP gave; say so rather than hide it.
+    process.stderr.write(`[metadata_tables] RSTRANSTEPSCRIPT not read for ${tranId}: ${String((err as Error).message).split('\n')[0]}\n`);
+  }
+  for (const row of scripts) {
+    if (row.CODEID && row.SCRIPT?.trim() && !codeOf.get(row.CODEID)?.trim()) {
+      codeOf.set(row.CODEID, row.SCRIPT);
+    }
+  }
+
   /**
    * Fields belonging to one rule, by side: PARAMTYPE 0 is inbound, 1 is outbound.
    * RSTRANSTEPMAP would give the same answer via segment/position pairs, but only for
@@ -322,7 +343,7 @@ async function readTransformation(client: BwClient, tranId: string): Promise<str
       continue;
     }
     out.push(`  ${label}: (code id ${codeId})`);
-    out.push(indent(codeOf.get(codeId) ?? '(no source lines found in RSAABAP)'));
+    out.push(indent(codeOf.get(codeId) ?? '(no source lines found in RSAABAP or RSTRANSTEPSCRIPT)'));
   }
   // Anything else with source attached: field routines, formulas, and whatever a given
   // release calls them — the header only covers start/end/expert.
@@ -333,6 +354,15 @@ async function readTransformation(client: BwClient, tranId: string): Promise<str
     if (!code?.trim()) continue;
     out.push(`  ${r.KIND || 'routine'} (rule ${r.RULEID}, step ${r.STEPID}, code id ${r.CODEID}):`);
     out.push(indent(code));
+  }
+  // Script rows that nothing above points to (a field-level AMDP step the header does not
+  // list): show them too, so no routine kept in RSTRANSTEPSCRIPT is silently dropped.
+  const shown = new Set([...headerIds, header.GLBCODE, header.GLBCODE2, ...routines.map((r) => r.CODEID)].filter(Boolean));
+  for (const row of scripts) {
+    if (!row.CODEID || shown.has(row.CODEID) || !row.SCRIPT?.trim()) continue;
+    shown.add(row.CODEID);
+    out.push(`  field routine (rule ${row.RULEID}, step ${row.STEPID}, code id ${row.CODEID}):`);
+    out.push(indent(row.SCRIPT));
   }
 
   // ── Field mappings ──
