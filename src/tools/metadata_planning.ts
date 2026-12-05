@@ -5,6 +5,7 @@ import {
   toDisplayName,
   formatStamp,
   inListBatches,
+  pickText as sharedPickText,
   type Row,
 } from './metadata_sql.js';
 
@@ -146,11 +147,9 @@ async function providerInfoArea(client: BwClient, provider: string): Promise<str
   return '';
 }
 
-/** The long text of an object, preferring English and falling back to whatever exists. */
-function pickText(rows: Row[], column = 'TXTLG'): string {
-  const texts = rows.filter((r) => (r[column] ?? '').trim());
-  const english = texts.find((r) => r.LANGU === 'E');
-  return ((english ?? texts[0])?.[column] ?? '').trim();
+/** The long text of an object in the logon language, falling back to English, then any. */
+function pickText(rows: Row[], client: { language?: string }, column = 'TXTLG'): string {
+  return sharedPickText(rows, client, column) ?? '';
 }
 
 // ── Variable resolution ─────────────────────────────────────────────────────
@@ -501,9 +500,9 @@ export async function readPlanningFunction(client: BwClient, funcName: string): 
   out.push(`Planning Function: ${head.SRVNM}`);
   out.push('Source: metadata tables (read-only — the route for a system that does not publish');
   out.push('        the plse resource; on one that does, bw_get_planning_function reads the same object)');
-  const description = pickText(texts);
+  const description = pickText(texts, client);
   if (description) out.push(`Description:       ${description}`);
-  const typeText = pickText(typeTexts);
+  const typeText = pickText(typeTexts, client);
   out.push(`Function Type:     ${head.SRVTYPENM}${typeText ? ` — ${typeText}` : ''}`);
   out.push(`Aggregation Level: ${head.INFOPROV || '(none)'}`);
 
@@ -627,7 +626,7 @@ export async function readPlanningSequence(client: BwClient, seqName: string): P
   out.push(`Planning Sequence: ${head.SEQNM}`);
   out.push('Source: metadata tables (read-only — the route for a system that does not publish');
   out.push('        the plsq resource; on one that does, bw_get_planning_sequence reads the same object)');
-  const description = pickText(texts);
+  const description = pickText(texts, client);
   if (description) out.push(`Description:       ${description}`);
   out.push(`InfoArea:          ${head.INFOAREA || '(none)'}`);
   const seqPkg = await packageOf(client, 'PLSQ', head.SEQNM);
@@ -845,7 +844,7 @@ export async function readDataSlices(client: BwClient, providerName: string, emb
 
   for (const s of [...slices].sort((a, b) => Number(a.DSNR) - Number(b.DSNR))) {
     out.push('');
-    const description = pickText(texts.filter((t) => t.DSNR === s.DSNR));
+    const description = pickText(texts.filter((t) => t.DSNR === s.DSNR), client);
     out.push(`── Slice ${s.DSNR}${description ? `: ${description}` : ''} ──`);
     out.push(`  Type:    ${describe(SLICE_TYPES, s.DSTYPE)}`);
     out.push(`  Active:  ${s.USED === 'X' ? 'yes' : 'no'}`);

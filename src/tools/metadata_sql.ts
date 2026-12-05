@@ -145,6 +145,17 @@ async function runStatement(client: BwClient, sql: string, maxRows: number): Pro
 /** Text tables key texts by the one-letter SAP language; the client is configured in ISO. */
 export const SAP_LANGUAGE: Record<string, string> = { DE: 'D', EN: 'E', FR: 'F', ES: 'S', IT: 'I', NL: 'N', PT: 'P' };
 
+/**
+ * The text of the connection's logon language (BW_LANGUAGE, from .destination.properties).
+ * Only when no text exists in that language does it fall back to English, then to any other.
+ */
+export function pickText(rows: Row[], client: { language?: string }, column = 'TXTLG'): string | undefined {
+  const logon = SAP_LANGUAGE[(client.language ?? '').toUpperCase()];
+  const withText = rows.filter((r) => (r[column] ?? '').trim());
+  const hit = [logon, 'E'].filter(Boolean).map((l) => withText.find((r) => r.LANGU === l)).find(Boolean) ?? withText[0];
+  return hit?.[column]?.trim();
+}
+
 /** Tables store `/NAMESPACE/FIELD`; the REST API and the frontend render `$NAMESPACE$FIELD`. */
 export function toDisplayName(field: string): string {
   const m = field.match(/^\/([^/]+)\/(.+)$/);
