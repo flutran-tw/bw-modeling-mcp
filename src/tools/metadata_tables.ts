@@ -226,7 +226,7 @@ async function readTransformation(client: BwClient, tranId: string): Promise<str
     return `Transformation ${tranId} not found (no active version in RSTRAN).`;
   }
 
-  const [texts, rules, steps, fields, constants, routines] = await Promise.all([
+  const [texts, rules, steps, fields, constants, routines, stepMap] = await Promise.all([
     queryTable(client, `SELECT langu, txtlg FROM rstrant WHERE ${scope}`, 20),
     queryTable(client, `SELECT ruleid, seqnr, groupid, ruletype, aggr FROM rstranrule WHERE ${scope}`, 500),
     queryTable(client, `SELECT ruleid, stepid, steptype FROM rstranrulestep WHERE ${scope}`, 500),
@@ -240,6 +240,13 @@ async function readTransformation(client: BwClient, tranId: string): Promise<str
     // No CODE column here: BW/4HANA carries the source inline, BW 7.5 does not. Both keep
     // it in RSAABAP under CODEID, so that is the one path that works on either release.
     queryTable(client, `SELECT ruleid, stepid, kind, codeid FROM rstransteprout WHERE ${scope}`, 100),
+    // RSTRANFIELD has STEPID 0 throughout: which step reads and writes which field is only here.
+    queryTable(
+      client,
+      `SELECT ruleid, source_stepid, sourcesegid, sourceposit, target_stepid, targetsegid, targetposit ` +
+        `FROM rstranstepmap WHERE ${scope}`,
+      2000,
+    ).catch(() => [] as Row[]),
   ]);
 
   // RSTRAN carries the code IDs of the start/end/expert routines directly. Relying on those
@@ -380,9 +387,33 @@ async function readTransformation(client: BwClient, tranId: string): Promise<str
     const constant = constantOf.get(rule.RULEID);
     const label = constant !== undefined ? `${type} = "${constant}"` : type;
     const aggr = rule.AGGR?.trim();
+    // A plain routine leaves the unit/currency to its own step of the rule; a routine with
+    // unit fills it in the routine step itself, so it has no such step.
+    let unit = '';
+    const routineSteps = new Set(routines.filter((r) => r.RULEID === rule.RULEID).map((r) => r.STEPID));
+    if (type === 'ROUTINE' && routineSteps.size) {
+      // Step 0 is the rule's own ports: a source field feeds a step, a step fills a target field.
+      const field = (ruleId: string, paramType: string, segId: string, posit: string) =>
+        fields.find((f) => f.RULEID === ruleId && f.PARAMTYPE === paramType && f.SEGID === segId && f.RULEPOSIT === posit)?.FIELDNM;
+      const ofStep = (stepId: string, paramType: string) =>
+        stepMap
+          .filter((m) => m.RULEID === rule.RULEID && (paramType === '0'
+            ? m.TARGET_STEPID === stepId && m.SOURCE_STEPID === '0'
+            : m.SOURCE_STEPID === stepId && m.TARGET_STEPID === '0'))
+          .map((m) => (paramType === '0' ? field(rule.RULEID, '0', m.SOURCESEGID, m.SOURCEPOSIT) : field(rule.RULEID, '1', m.TARGETSEGID, m.TARGETPOSIT)))
+          .filter((n): n is string => !!n)
+          .map(toDisplayName);
+      unit = steps
+        .filter((s) => s.RULEID === rule.RULEID && !routineSteps.has(s.STEPID))
+        .map((s) => ({ src: ofStep(s.STEPID, '0'), tgt: ofStep(s.STEPID, '1') }))
+        // A step fed by another step (a conversion after the routine) is not the unit mapping.
+        .filter((x) => x.src.length && x.tgt.length)
+        .map((x) => `Target ${x.tgt.join(', ')} = Source ${x.src.join(', ')}`)
+        .join('; ');
+    }
     out.push(
       `  [${label}]  ${sources.length ? sources.join(', ') : '(none)'}  →  ` +
-        `${targets.length ? targets.join(', ') : '(none)'}${aggr ? `  {AGGREGATION: ${aggr}}` : ''}`,
+        `${targets.length ? targets.join(', ') : '(none)'}${aggr ? `  {AGGREGATION: ${aggr}}` : ''}${unit ? `  {UNIT: ${unit}}` : ''}`,
     );
   }
 
