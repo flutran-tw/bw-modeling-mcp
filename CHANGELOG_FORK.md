@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.0~franzz1] - 2026-12-08
+
+- Merge upstream v2.2.0 into bw-migration (BPC Business Process Flow tools, `bw_check_query_component`, namespace fixes, `BW_OAUTH_SIGNING_SECRET`, SECURITY.md).
+- No merge conflicts; our 3.x additions (UPDR/ISTS/ISFS/ISTD, flutran-tw references, standard certs) and the AMDP read are untouched.
+- No fork-side adaptation needed. `npm install && npm run build` pass.
+- Fork `main` was still at v2.1.0 on origin and was fast-forwarded to v2.2.0 (v2.1.1 was already merged into bw-migration as 2.1.1~franzz1).
+
 ## [2.1.1~franzz2] - 2026-11-27
 
 - Read the source of generated-class routines through `bw_read_metadata_tables` (`bw_find` operation=metadata_tables) with `object_type=AMDP` and the transformation id, in `src/tools/metadata_amdp.ts`. BW/4HANA keeps AMDP (SQLScript) start, end, expert and field routines as methods of the generated class `/BIC/…_M`, which `TRFN` (RSAABAP) does not return. The class and method names come from the transformation definition (`classNameM`, `methodNameM`), the class source from ADT (active version, then inactive), and the result is JSON with one entry per routine: kind, rule, class, method, language (`amdp` or `abap`), code, target fields. Read-only.
