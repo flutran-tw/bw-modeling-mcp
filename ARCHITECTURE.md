@@ -248,6 +248,15 @@ src/
     │                     # over SOAP RFC, no lock) — RSAOOBJ / RSAOOBJXREF through ADT DataPreview,
     │                     # query element UIDs resolved via RSZELTDIR, role menus from the
     │                     # RAAOE nodes in AGR_HIER (workbook name in SAP_GUID)
+    ├── bpf.ts            # BPC Business Process Flows: the InA repository protocol (sorted keys, answers
+    │                     # judged by their body), the reduced write form of a template, the nested
+    │                     # workspace and its actions, variable and web application properties; the reads
+    │                     # bw_list_bpf_templates, bw_list_bpf_template_versions, bw_get_bpf_template,
+    │                     # bw_get_bpf_report_variables, bw_list_bpf_web_applications
+    ├── bpf_instance.ts   # process instances and activity instances: monitor, to-dos, create, state
+    │                     # changes, owner, complete / reopen / approve / reject
+    ├── bpf_write.ts      # changes to a template draft: header, versions, activation, activities with
+    │                     # their workspace, actions, R3TR BBPF onto a transport request
     ├── composite_provider.ts # bw_get_composite_provider, bw_create_composite_provider,
     │                     # bw_update_composite_provider — inputs, mappings, joins, field
     │                     # groups, name usage, settings
@@ -342,6 +351,8 @@ src/
     │                     # bw_create_query — create empty or as a full copy (copy_from)
     ├── query_update.ts   # bw_update_query_layout, bw_update_query_filter,
     │                     # bw_update_query_key_figures, bw_update_query_settings
+    ├── query_check.ts    # bw_check_query_component — consistency check of a query or reusable
+    │                     # component, and the note about linked copies after a change
     ├── query_characteristic.ts # bw_update_query_characteristic — per-characteristic display and
     │                     # access properties of the rows/columns/free areas
     ├── query_cells.ts    # bw_update_query_cells — reference, formula and help cells of a query
@@ -452,6 +463,19 @@ system serves a lower resource version than the fallback.
 | Unit Conversion Type | `/sap/bw/modeling/uomt/{name}` (as for a currency translation type) | `uomt-v1_0_0+xml` |
 | Planning Filter | `/sap/bw/modeling/filter/{name}/a` (a query document whose main component is the filter; create: compexist for the component id, lock on `/comp/enq/{name}` with CREA, POST the shell, unlock; change: lock, PUT, unlock; delete: lock DELE, DELETE, unlock) | `filter-v1_9_0+xml` |
 
+### Business Process Flow Endpoints
+
+BPC Business Process Flows use the services of the BPC web client, not `/sap/bw/modeling`. All of them answer HTTP 200 for failures as well.
+
+| Operation | Endpoint |
+|---|---|
+| Templates, process instances, activity instances | `POST /sap/bw/ina/GetResponse` — body `{"Analytics":{"Modeling":{"Action":…,"Appset_id":…,"What":"TMPL"\|"INST"\|"ACTY",…}}}`, keys sorted on every level |
+| Workspace of an activity: read | `GET /sap/bw/cs/ps/{environment}/{resourceId}?conn_type=pak&action=get_details` |
+| Workspace: save (the whole resource goes back) | `POST /sap/bw/cs/ps/{environment}/{resourceId}?conn_type=pak&action=update_details` |
+| Workspace: create | `PUT /sap/bw/cs/ps/{environment}?conn_type=pak&action=create` |
+| Variables of a workbook (`type=00`) or query (`type=01`) | `GET /sap/bw/cs/subrest?conn_type=pak&subrest=aoreport&action=get_variables&object_name={name}&type={type}` |
+| Registered web applications and their parameters | `GET /sap/bw/cs/subrest?conn_type=pak&subrest=web_application&action=get_sem_alias` / `…&action=get_alias_params&role={role}&instance={instance}&contentKey={key}` |
+
 ### Infrastructure Endpoints
 
 | Purpose | Endpoint |
@@ -473,6 +497,8 @@ system serves a lower resource version than the fallback.
 | BW Utils | `/sap/bw/modeling/utils` |
 | Bucket services | `/sap/bw/modeling/bucket` |
 | Query replication | `/sap/bw/modeling/compreplication` |
+| Linked copies of a query component | `GET /sap/bw/modeling/compreplication/repdeps/{name}?isuid=false` |
+| Check of a query component | `GET /sap/bw/modeling/comp/checkrepair/{name}` |
 
 ### Process Chain Authoring Endpoints (BW4 Cockpit API)
 

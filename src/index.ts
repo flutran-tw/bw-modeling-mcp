@@ -48,6 +48,7 @@ import {
   type HierarchyNodeInput,
 } from './tools/hierarchy.js';
 import { bwGetQuery, bwCreateQuery } from './tools/query.js';
+import { bwCheckQueryComponent } from './tools/query_check.js';
 import { bwCreateVariable, CreateVariableArgs, type FormulaDimension } from './tools/variable.js';
 import { bwUpdateQueryLayout, bwUpdateQueryFilter, bwUpdateQueryKeyFigures, bwUpdateQuerySettings, EXCEPTION_AGGREGATION_TYPES, LayoutOperation, FilterOperation, KeyFigureOperation, UpdateQuerySettingsArgs } from './tools/query_update.js';
 import { bwUpdateQueryCharacteristic, UpdateQueryCharacteristicArgs } from './tools/query_characteristic.js';
@@ -149,6 +150,18 @@ import { bwListProcessChainRuns, bwGetProcessChainRunDetail, bwListProcessChainL
 import { bwCreateProcessChain, bwUpdateProcessChain, bwActivateProcessChain, bwAddProcessChainErrorLinks, bwSwapProcessChainDtp, bwAppendProcessChainDtp, bwAddProcessChainProgram, bwAddProcessChainDecision, bwAddProcessChainPlanningSwitch, bwAddProcessChainEdge, bwRemoveProcessChainEdge, bwRemoveProcessChainStep, bwCreateDecisionVariant, CreateProcessChainParams, UpdateProcessChainParams, EdgeDef, EdgeStatus, TriggerEventConfig } from './tools/processchain_write.js';
 import { bwStartProcessChain, bwRestartProcessChainStep, MAX_WAIT_SECONDS } from './tools/process_chain_run.js';
 import { bwCreateTransportTask } from './tools/transport.js';
+import { bwListBpfTemplates, bwListBpfTemplateVersions, bwGetBpfTemplate, bwGetBpfReportVariables, bwListBpfWebApplications } from './tools/bpf.js';
+import {
+  bwCreateBpfTemplate, bwCopyBpfTemplate, bwNewBpfTemplateVersion, bwEditBpfTemplate, bwUpdateBpfTemplate, bwValidateBpfTemplate,
+  bwActivateBpfTemplate, bwUnlockBpfTemplate, bwDeleteBpfTemplateDraft, bwAddBpfTemplateToTransport,
+  bwAddBpfActivity, bwUpdateBpfActivity, bwRemoveBpfActivity, bwMoveBpfActivity,
+  bwAddBpfAction, bwUpdateBpfAction, bwRemoveBpfAction, bwMoveBpfAction,
+  type TemplateTarget as BpfTemplateTarget,
+} from './tools/bpf_write.js';
+import {
+  bwGetBpfMonitor, bwListBpfInstances, bwGetBpfInstance, bwListBpfTodo, bwListBpfReopenActivities,
+  bwCreateBpfInstance, bwBpfInstanceAction, bwDeleteBpfInstance, bwChangeBpfInstanceOwner, bwSetBpfActivityPerformers, bwBpfActivityAction,
+} from './tools/bpf_instance.js';
 
 // Map the snake_case trigger_event tool argument to the TriggerEventConfig shape.
 function mapTriggerEvent(raw: unknown): TriggerEventConfig | undefined {
@@ -391,6 +404,111 @@ const PLSE_CHANGE_PROPERTIES = {
     type: 'string',
     description: 'Transport request number. Required on systems with transport obligation.',
   },
+};
+
+// Shared by the Business Process Flow tools.
+const BPF_ENVIRONMENT = { type: 'string', description: 'BPC environment (e.g. "MYENV").' };
+const BPF_TEMPLATE = { type: 'string', description: 'Id of the BPF template (e.g. "TEMPLATE_ID").' };
+const BPF_INSTANCE = { type: 'string', description: 'Id of the process instance.' };
+const BPF_FORMAT = { type: 'string', enum: ['text', 'raw'], description: '"text" (default) or "raw" for the JSON of the service.' };
+const BPF_AUTO_VERSION = {
+  type: 'boolean',
+  description:
+    'When the template is released and has no draft: create the next version as a draft and change that (default false, the call then stops and says so).',
+};
+const BPF_ACTIVITY_REF = { type: ['string', 'number'], description: 'The activity, by its name or its ordinal number.' };
+const BPF_ACTION_REF = { type: ['string', 'number'], description: 'The action, by its name or its ordinal number in the workspace.' };
+const BPF_HUMAN_ROLE = {
+  type: 'string',
+  enum: ['performer', 'reviewer'],
+  description: 'Whose workspace of the activity: "performer" (default) or "reviewer".',
+};
+const BPF_ACTION_TARGET = {
+  workbook: { type: 'string', description: 'For open_workbook: technical name of the Analysis for Office workbook (e.g. "WORKBOOK_NAME").' },
+  query: { type: 'string', description: 'For open_query: technical name of the query (e.g. "QUERY_NAME").' },
+  merge_variables: { type: 'boolean', description: 'For open_workbook and open_query: merge the variables of all data sources into one group (default true).' },
+  variables: {
+    type: 'array',
+    description:
+      'For open_workbook and open_query: how variables are prefilled. Each entry names a variable and either source "context" (filled from the workspace context; ' +
+      'only where the reference characteristic is an identity dimension or the driving dimension) or values (fixed values). A variable that is not named is not prefilled on a new action and keeps its assignment on an existing one.',
+    items: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Technical name of the variable.' },
+        source: { type: 'string', enum: ['context'], description: '"context": fill from the workspace context.' },
+        values: {
+          type: 'array',
+          description: 'Fixed values, one entry per value.',
+          items: {
+            type: 'object',
+            properties: {
+              internal: { type: 'string', description: 'Value in internal format; for a compounded characteristic the composed key.' },
+              external: { type: 'string', description: 'Value in external format (default: the internal one).' },
+              display: { type: 'string', description: 'Text shown for the value (default: the external value).' },
+              compoundings: {
+                type: 'array',
+                description: 'For a compounded characteristic: its parts.',
+                items: {
+                  type: 'object',
+                  properties: {
+                    infoobject: { type: 'string', description: 'InfoObject of the part.' },
+                    internal: { type: 'string', description: 'Value of the part in internal format.' },
+                    external: { type: 'string', description: 'Value of the part in external format (default: the internal one).' },
+                  },
+                  required: ['infoobject', 'internal'],
+                },
+              },
+            },
+            required: ['internal'],
+          },
+        },
+      },
+      required: ['name'],
+    },
+  },
+  role: { type: 'string', description: 'For open_web_application: launchpad role of the registered application.' },
+  instance: { type: 'string', description: 'For open_web_application: launchpad instance of the registered application.' },
+  alias: { type: 'string', description: 'For open_web_application: application alias, instead of or in addition to role and instance.' },
+  parameters: {
+    type: 'array',
+    description:
+      'For open_web_application: how parameters are filled. Each entry names a parameter and exactly one of source "context" (a parameter that refers to an InfoObject), ' +
+      'member (a fixed member for such a parameter, as the value help returns it) or value (a text, for a parameter without a reference).',
+    items: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Name of the parameter.' },
+        source: { type: 'string', enum: ['context'], description: '"context": fill from the workspace context.' },
+        value: { type: 'string', description: 'Fixed text, for a parameter without an InfoObject reference.' },
+        member: { type: 'object', description: 'Fixed member: the object of the value help, with at least dimensionName, iobjnm, name, uniqueName, extId, displayName, noCompoundedValue, compounding.' },
+      },
+      required: ['name'],
+    },
+  },
+  properties: {
+    type: 'array',
+    description: 'For open_url: the properties of the action as they are stored, since this type has no convenience parameters.',
+    items: {
+      type: 'object',
+      properties: { name: { type: 'string', description: 'Property name.' }, value: { type: 'string', description: 'Property value.' } },
+      required: ['name', 'value'],
+    },
+  },
+};
+const BPF_INSTANCE_VERBS = {
+  start: 'Start a BPF process instance that was never started: it becomes active and its first activities open. A suspended instance that ran before is refused, because start would reopen its first activities; resume continues it.',
+  suspend: 'Suspend a BPF process instance that is active or waits to be finalized.',
+  resume: 'Resume a suspended BPF process instance. An instance that was never started is refused; start opens its first activities.',
+  reset: 'Reset a running BPF process instance to its initial state: the first activities open again, the others are pending.',
+  finalize: 'Finalize a BPF process instance whose activities are all completed.',
+  archive: 'Archive a BPF process instance that is not active: it is moved to the archive and removed from the runtime tables, and the service cannot bring it back.',
+};
+const BPF_ACTIVITY_VERBS = {
+  complete: 'Complete an activity instance of a BPF process instance. The calling user must be its performer; owning the process is not enough. An activity that requires a review is submitted to the reviewer instead.',
+  reopen: 'Reopen a completed activity instance of a BPF process instance. The calling user must be its performer or an owner of the instance, and the activity must allow reopening.',
+  approve: 'Approve a submitted activity instance of a BPF process instance. The calling user must be its reviewer.',
+  reject: 'Reject a submitted activity instance of a BPF process instance. The calling user must be its reviewer.',
 };
 
 const TOOL_DEFINITIONS = [
@@ -2930,12 +3048,14 @@ const TOOL_DEFINITIONS = [
     {
       name: 'bw_create_query',
       description:
-        'Create a new BW Query (TLOGO ELEM) on an InfoProvider in package $TMP. ' +
+        'Create a new BW Query (TLOGO ELEM) on an InfoProvider, in package $TMP unless package names another. ' +
         'Without copy_from the query is created empty and consistent (no rows, columns, or key figures yet). ' +
         'With copy_from the new query is created as a full copy of an existing query (layout, filter, ' +
         'variables, key figures); the description parameter still applies to the copy, and infoprovider ' +
         'may be omitted (it is derived from the source query). ' +
-        'Support for transportable packages is not yet available; only package $TMP is supported.',
+        'A copy takes over the texts of one language: when the logon language lacks element texts that the ' +
+        'master language of the source has, the copy runs in the master language (copy_language, text_notes), ' +
+        'and it is refused when each of the two languages lacks texts the other has.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -2958,6 +3078,14 @@ const TOOL_DEFINITIONS = [
             description:
               'Technical name of an existing query to copy (e.g. "QUERY_NAME"). The new query is created ' +
               'as a full copy of its content.',
+          },
+          package: {
+            type: 'string',
+            description: 'Package the query is created in (e.g. "ZPACKAGE"). Defaults to $TMP.',
+          },
+          transport: {
+            type: 'string',
+            description: 'Transport request number (e.g. DEVK900123). Required for a transportable package.',
           },
         },
         required: ['query_name'],
@@ -3687,7 +3815,8 @@ const TOOL_DEFINITIONS = [
           result_position_left: { type: 'boolean', description: 'Place the result column on the left.' },
           sign_presentation: {
             type: 'string',
-            description: 'Sign presentation (e.g. "inFrontOf", "after").',
+            enum: ['inFrontOf', 'behind', 'inBrackets'],
+            description: 'Where the minus sign of a negative value is shown: in front of the number, behind it, or the number in brackets.',
           },
           suppress_repeated_key_values: { type: 'boolean', description: 'Suppress repeated key values.' },
           show_scaling_factor: { type: 'boolean', description: 'Show the scaling factor.' },
@@ -3698,7 +3827,11 @@ const TOOL_DEFINITIONS = [
               'Release the query as an InfoProvider. Required before the query can be the template of an Open Hub ' +
               'Destination or the source of a transformation.',
           },
-          zero_presentation_kind: { type: 'string', description: 'Zero presentation kind (e.g. "withCurrency").' },
+          zero_presentation_kind: {
+            type: 'string',
+            enum: ['withCurrency', 'withoutCurrency', 'asSpace', 'custom'],
+            description: 'How a zero is shown: with or without its currency or unit, as an empty cell, or as the text in zero_presentation_custom_value.',
+          },
           zero_presentation_custom_value: { type: 'string', description: 'Custom value shown for zeros.' },
           hierarchy_display_rows: {
             type: 'object',
@@ -3724,6 +3857,16 @@ const TOOL_DEFINITIONS = [
               master_data: { type: 'boolean', description: 'Show master data document links.' },
               meta_data: { type: 'boolean', description: 'Show metadata document links.' },
             },
+          },
+          planning_input_mode: { type: 'boolean', description: 'Open the query in change mode, so that input-ready cells accept values right away. Only for a query on a provider that supports planning.' },
+          planning_new_lines: { type: 'boolean', description: 'Offer new lines on every level of the drilldown.' },
+          planning_read_posted: { type: 'boolean', description: 'Always disaggregate to all valid combinations.' },
+          variable_order: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'Order of the variables on the variable screen, as technical names (e.g. ["VARIABLE_A", "VARIABLE_B"]). ' +
+              'Variables that are not named follow in their current order.',
           },
         },
         required: ['query_name'],
@@ -5471,6 +5614,35 @@ const TOOL_DEFINITIONS = [
           },
         },
         required: ['query_name'],
+      },
+    },
+    {
+      name: 'bw_check_query_component',
+      description:
+        'Check the stored definition of a query component for inconsistencies: a query, a reusable structure, a filter, a restricted or ' +
+        'calculated key figure, or a variable. Read-only. Returns the reusable components it uses, the size of its definition, elements that ' +
+        'are referenced but not stored, inconsistent entries (orphaned cross references, formula steps without an operand) with whether they ' +
+        'can be repaired automatically, the messages of the check, and whether the component is linked with copies on other InfoProviders. ' +
+        'Use it when a query does not open, save or activate, and before changing a component that may have linked copies.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          component_name: {
+            type: 'string',
+            description: 'Technical name of the query component (e.g. "QUERY_NAME").',
+          },
+          version: {
+            type: 'string',
+            enum: ['M', 'A', 'B'],
+            description: 'Object version to check: M (default, the current definition), A (active) or B (the backup version, where one exists).',
+          },
+          format: {
+            type: 'string',
+            enum: ['text', 'raw'],
+            description: '"text" (default) for the summary, "raw" for the XML of the service.',
+          },
+        },
+        required: ['component_name'],
       },
     },
     {
@@ -7382,6 +7554,477 @@ const TOOL_DEFINITIONS = [
         required: ['transport_request', 'user'],
       },
     },
+    {
+      name: 'bw_list_bpf_templates',
+      description:
+        'List the BPC Business Process Flow templates of an environment: id, description, status (A released, E draft in editing), ' +
+        'version, validity and who holds the lock.',
+      inputSchema: {
+        type: 'object',
+        properties: { environment: BPF_ENVIRONMENT, format: BPF_FORMAT },
+        required: ['environment'],
+      },
+    },
+    {
+      name: 'bw_list_bpf_template_versions',
+      description:
+        'List the versions of a BPF template with their status: A released (one per template), I earlier version, E draft in editing with its lock user.',
+      inputSchema: {
+        type: 'object',
+        properties: { environment: BPF_ENVIRONMENT, template_id: BPF_TEMPLATE, format: BPF_FORMAT },
+        required: ['environment', 'template_id'],
+      },
+    },
+    {
+      name: 'bw_get_bpf_template',
+      description:
+        'Read a BPF template in full: header, identity dimensions, process owners, the activities in their order with driving dimension and members, ' +
+        'and per activity the actions of its workspace resolved — type, name, target (workbook, query, or web application role/instance/alias), and for every ' +
+        'variable or parameter whether it is filled from the context, has a fixed value (which), or is not prefilled. ' +
+        'A variable or parameter that is not prefilled is listed as a warning: such an action looks complete but passes no context. ' +
+        'Reads the released version by default; version or draft selects another.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          environment: BPF_ENVIRONMENT,
+          template_id: BPF_TEMPLATE,
+          version: { type: 'string', description: 'Version to read (e.g. "0003"). Default: the released version.' },
+          draft: { type: 'boolean', description: 'Read the draft instead of the released version (default false).' },
+          resolve_actions: { type: 'boolean', description: 'Read the workspaces and resolve their actions (default true). false returns the template alone.' },
+          format: BPF_FORMAT,
+        },
+        required: ['environment', 'template_id'],
+      },
+    },
+    {
+      name: 'bw_get_bpf_report_variables',
+      description:
+        'List the variables of an Analysis for Office workbook or a query as a BPF action can prefill them: per data source the variables with text, ' +
+        'selection type, reference characteristic and whether they are mandatory. The reference characteristic decides whether a variable can be filled from the workspace context.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          object_name: { type: 'string', description: 'Technical name of the workbook or query (e.g. "WORKBOOK_NAME").' },
+          object_type: { type: 'string', enum: ['workbook', 'query'], description: '"workbook" (default) or "query".' },
+          format: BPF_FORMAT,
+        },
+        required: ['object_name'],
+      },
+    },
+    {
+      name: 'bw_list_bpf_web_applications',
+      description:
+        'List the web applications registered for BPC, which a BPF action of type open_web_application can open. With role and instance (or alias) ' +
+        'the parameters of one application: name, and the InfoObject a parameter refers to, which decides whether it takes the context or a text.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          role: { type: 'string', description: 'Launchpad role of the application (e.g. "ROLE_NAME").' },
+          instance: { type: 'string', description: 'Launchpad instance of the application.' },
+          alias: { type: 'string', description: 'Application alias, instead of or in addition to role and instance.' },
+          format: BPF_FORMAT,
+        },
+      },
+    },
+    {
+      name: 'bw_create_bpf_template',
+      description:
+        'Create a BPF template as a draft: id, description, identity dimensions, process owners and options. Activities are added afterwards; ' +
+        'the template takes effect once it is activated.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          environment: BPF_ENVIRONMENT,
+          template_id: BPF_TEMPLATE,
+          description: { type: 'string', description: 'Description of the template.' },
+          identity_dimensions: { type: 'array', items: { type: 'string' }, description: 'InfoObjects that identify a process instance (e.g. ["INFOOBJECT_NAME"]).' },
+          owners: { type: 'array', items: { type: 'string' }, description: 'Users who own the process (e.g. ["USERNAME"]).' },
+          owner_teams: { type: 'array', items: { type: 'string' }, description: 'Teams who own the process, in addition to or instead of users.' },
+          check_current_step_only: { type: 'boolean', description: 'Option CheckCurrentStepOnly (default true).' },
+          only_process_owner_reopen: { type: 'boolean', description: 'Option OnlyPOReopen: only the process owner may reopen an activity (default false).' },
+        },
+        required: ['environment', 'template_id', 'description', 'identity_dimensions', 'owners'],
+      },
+    },
+    {
+      name: 'bw_copy_bpf_template',
+      description: 'Copy a BPF template under a new id, as a draft, with its activities and workspaces.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          environment: BPF_ENVIRONMENT,
+          template_id: { type: 'string', description: 'Id of the new template (e.g. "TEMPLATE_COPY").' },
+          source_template_id: { type: 'string', description: 'Id of the template to copy.' },
+          description: { type: 'string', description: 'Description of the new template.' },
+        },
+        required: ['environment', 'template_id', 'source_template_id', 'description'],
+      },
+    },
+    {
+      name: 'bw_new_bpf_template_version',
+      description:
+        'Create the next version of a released BPF template as a draft. A released template is read-only, so this comes before any change. ' +
+        'Every activity and workspace is copied under new ids, and the draft stays locked for the calling user until it is activated, deleted or unlocked.',
+      inputSchema: { type: 'object', properties: { environment: BPF_ENVIRONMENT, template_id: BPF_TEMPLATE }, required: ['environment', 'template_id'] },
+    },
+    {
+      name: 'bw_edit_bpf_template',
+      description: 'Take the draft of a BPF template into editing: locks it for the calling user and returns the draft.',
+      inputSchema: { type: 'object', properties: { environment: BPF_ENVIRONMENT, template_id: BPF_TEMPLATE }, required: ['environment', 'template_id'] },
+    },
+    {
+      name: 'bw_update_bpf_template',
+      description: 'Change the header of a BPF template draft: description, identity dimensions, process owners, options. Only what is passed changes.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          environment: BPF_ENVIRONMENT,
+          template_id: BPF_TEMPLATE,
+          description: { type: 'string', description: 'New description.' },
+          identity_dimensions: { type: 'array', items: { type: 'string' }, description: 'The complete new list of identity dimensions.' },
+          owners: { type: 'array', items: { type: 'string' }, description: 'The complete new list of users who own the process.' },
+          owner_teams: { type: 'array', items: { type: 'string' }, description: 'The complete new list of teams who own the process.' },
+          check_current_step_only: { type: 'boolean', description: 'Option CheckCurrentStepOnly.' },
+          only_process_owner_reopen: { type: 'boolean', description: 'Option OnlyPOReopen.' },
+          auto_new_version: BPF_AUTO_VERSION,
+        },
+        required: ['environment', 'template_id'],
+      },
+    },
+    {
+      name: 'bw_validate_bpf_template',
+      description:
+        'Check a BPF template as the web client does before activation, and list the result with the template and its warnings about variables and parameters that are not prefilled.',
+      inputSchema: { type: 'object', properties: { environment: BPF_ENVIRONMENT, template_id: BPF_TEMPLATE }, required: ['environment', 'template_id'] },
+    },
+    {
+      name: 'bw_activate_bpf_template',
+      description:
+        'Activate (release) the draft of a BPF template. The released version takes effect for new process instances only; the answer names instances that stay on an earlier version. ' +
+        'Nothing is recorded on a transport request: bw_add_bpf_template_to_transport does that.',
+      inputSchema: { type: 'object', properties: { environment: BPF_ENVIRONMENT, template_id: BPF_TEMPLATE }, required: ['environment', 'template_id'] },
+    },
+    {
+      name: 'bw_unlock_bpf_template',
+      description: 'Release the lock a user holds on the draft of a BPF template. A draft left locked blocks everyone else.',
+      inputSchema: { type: 'object', properties: { environment: BPF_ENVIRONMENT, template_id: BPF_TEMPLATE }, required: ['environment', 'template_id'] },
+    },
+    {
+      name: 'bw_delete_bpf_template_draft',
+      description:
+        'Delete the draft of a BPF template. Released versions stay: a released template can only be deleted with the report RSBPCB_DELETE_BPF_TMPL, and the answer says so when there is no draft.',
+      inputSchema: { type: 'object', properties: { environment: BPF_ENVIRONMENT, template_id: BPF_TEMPLATE }, required: ['environment', 'template_id'] },
+    },
+    {
+      name: 'bw_add_bpf_template_to_transport',
+      description:
+        'Write a BPF template (R3TR BBPF, environment padded to 20 characters plus template id) to a transport request through the BW transport connection. ' +
+        'The BPF services record nothing themselves. Not verified for this object type: the answer says how to confirm the entry before the request is released.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          environment: BPF_ENVIRONMENT,
+          template_id: BPF_TEMPLATE,
+          transport: { type: 'string', description: 'Transport request number (e.g. DEVK900123).' },
+          package: { type: 'string', description: 'Package the object directory entry of the template is assigned to (e.g. "Z_PACKAGE").' },
+        },
+        required: ['environment', 'template_id', 'transport', 'package'],
+      },
+    },
+    {
+      name: 'bw_add_bpf_activity',
+      description:
+        'Add an activity to a BPF template draft and create the workspace of its performer. The workspace is built after an existing one of the template ' +
+        '(or the one named with pattern_template_id and pattern_activity), with a context bar of the identity dimensions plus the driving dimension; it starts without actions.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          environment: BPF_ENVIRONMENT,
+          template_id: BPF_TEMPLATE,
+          name: { type: 'string', description: 'Name of the activity.' },
+          instruction: { type: 'string', description: 'Instruction text shown to the performer.' },
+          position: { type: 'number', description: 'Position among the activities, 1 = first. Default: at the end.' },
+          driving_dimension: { type: 'string', description: 'InfoObject that drives the activity: one activity instance per member (e.g. "INFOOBJECT_NAME").' },
+          members: { type: 'array', items: { type: 'string' }, description: 'Members of the driving dimension the activity runs for, in internal format.' },
+          allow_reopen: { type: 'boolean', description: 'Whether the activity may be reopened (default false).' },
+          require_review: { type: 'boolean', description: 'Whether a reviewer approves or rejects the activity after the performer submits it (default false). The reviewers are named per instance.' },
+          open_criteria: { type: 'string', description: 'OpenCriteria as stored: "M" opens the activity when the context matches, any other value for all. Default: as the pattern activity.' },
+          pattern_template_id: { type: 'string', description: 'Template whose activity serves as the pattern for the workspace. Default: this template.' },
+          pattern_activity: { type: ['string', 'number'], description: 'Activity whose workspace serves as the pattern, by name or ordinal. Default: one with the same driving dimension, else the first.' },
+          auto_new_version: BPF_AUTO_VERSION,
+        },
+        required: ['environment', 'template_id', 'name', 'driving_dimension', 'members'],
+      },
+    },
+    {
+      name: 'bw_update_bpf_activity',
+      description:
+        'Change an activity of a BPF template draft: name, instruction, driving dimension and members, AllowReopen, OpenCriteria. A new driving dimension is carried into the context bar of the workspace.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          environment: BPF_ENVIRONMENT,
+          template_id: BPF_TEMPLATE,
+          activity: BPF_ACTIVITY_REF,
+          new_name: { type: 'string', description: 'New name of the activity.' },
+          instruction: { type: 'string', description: 'New instruction text.' },
+          driving_dimension: { type: 'string', description: 'New driving dimension; members must be passed with it.' },
+          members: { type: 'array', items: { type: 'string' }, description: 'The complete new list of members of the driving dimension, in internal format.' },
+          allow_reopen: { type: 'boolean', description: 'Whether the activity may be reopened.' },
+          require_review: { type: 'boolean', description: 'Whether a reviewer approves or rejects the activity after the performer submits it. The reviewers are named per instance.' },
+          open_criteria: { type: 'string', description: 'OpenCriteria as stored: "M" for a matching context, any other value for all.' },
+          auto_new_version: BPF_AUTO_VERSION,
+        },
+        required: ['environment', 'template_id', 'activity'],
+      },
+    },
+    {
+      name: 'bw_remove_bpf_activity',
+      description: 'Remove an activity from a BPF template draft; the following activities move up.',
+      inputSchema: {
+        type: 'object',
+        properties: { environment: BPF_ENVIRONMENT, template_id: BPF_TEMPLATE, activity: BPF_ACTIVITY_REF, auto_new_version: BPF_AUTO_VERSION },
+        required: ['environment', 'template_id', 'activity'],
+      },
+    },
+    {
+      name: 'bw_move_bpf_activity',
+      description: 'Move an activity of a BPF template draft to another position in the order of the activities.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          environment: BPF_ENVIRONMENT,
+          template_id: BPF_TEMPLATE,
+          activity: BPF_ACTIVITY_REF,
+          position: { type: 'number', description: 'New position, 1 = first.' },
+          auto_new_version: BPF_AUTO_VERSION,
+        },
+        required: ['environment', 'template_id', 'activity', 'position'],
+      },
+    },
+    {
+      name: 'bw_add_bpf_action',
+      description:
+        'Add an action to the workspace of an activity of a BPF template draft: open a workbook, open a query, open a registered web application, or open a URL. ' +
+        'For a workbook or query the tool reads its variables and builds the variable assignment: name each variable to fill from the context or with fixed values; ' +
+        'a variable that gets neither is reported, mandatory ones in particular. Context is accepted only where the reference characteristic is an identity dimension ' +
+        'or the driving dimension. For a web application the tool reads the registered entry and its parameters and builds the properties.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          environment: BPF_ENVIRONMENT,
+          template_id: BPF_TEMPLATE,
+          activity: BPF_ACTIVITY_REF,
+          human_role: BPF_HUMAN_ROLE,
+          action_type: { type: 'string', enum: ['open_workbook', 'open_query', 'open_web_application', 'open_url'], description: 'What the action does.' },
+          name: { type: 'string', description: 'Text the action shows in the workspace.' },
+          description: { type: 'string', description: 'Description of the action.' },
+          position: { type: 'number', description: 'Position among the actions, 1 = first. Default: at the end.' },
+          ...BPF_ACTION_TARGET,
+          auto_new_version: BPF_AUTO_VERSION,
+        },
+        required: ['environment', 'template_id', 'activity', 'action_type', 'name'],
+      },
+    },
+    {
+      name: 'bw_update_bpf_action',
+      description:
+        'Change an action in the workspace of an activity of a BPF template draft: name, description, target, variable or parameter assignment. ' +
+        'A variable or parameter that is not named keeps its assignment; what stays without context or value is reported.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          environment: BPF_ENVIRONMENT,
+          template_id: BPF_TEMPLATE,
+          activity: BPF_ACTIVITY_REF,
+          human_role: BPF_HUMAN_ROLE,
+          action: BPF_ACTION_REF,
+          new_name: { type: 'string', description: 'New text of the action.' },
+          description: { type: 'string', description: 'New description of the action.' },
+          ...BPF_ACTION_TARGET,
+          auto_new_version: BPF_AUTO_VERSION,
+        },
+        required: ['environment', 'template_id', 'activity', 'action'],
+      },
+    },
+    {
+      name: 'bw_remove_bpf_action',
+      description: 'Remove an action from the workspace of an activity of a BPF template draft.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          environment: BPF_ENVIRONMENT,
+          template_id: BPF_TEMPLATE,
+          activity: BPF_ACTIVITY_REF,
+          human_role: BPF_HUMAN_ROLE,
+          action: BPF_ACTION_REF,
+          auto_new_version: BPF_AUTO_VERSION,
+        },
+        required: ['environment', 'template_id', 'activity', 'action'],
+      },
+    },
+    {
+      name: 'bw_move_bpf_action',
+      description: 'Move an action to another position among the actions of a workspace of a BPF template draft.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          environment: BPF_ENVIRONMENT,
+          template_id: BPF_TEMPLATE,
+          activity: BPF_ACTIVITY_REF,
+          human_role: BPF_HUMAN_ROLE,
+          action: BPF_ACTION_REF,
+          position: { type: 'number', description: 'New position, 1 = first.' },
+          auto_new_version: BPF_AUTO_VERSION,
+        },
+        required: ['environment', 'template_id', 'activity', 'action', 'position'],
+      },
+    },
+    {
+      name: 'bw_get_bpf_monitor',
+      description: 'The BPF process monitor of an environment: every process instance visible to the calling user, with template, version, status, context and owner.',
+      inputSchema: { type: 'object', properties: { environment: BPF_ENVIRONMENT, format: BPF_FORMAT }, required: ['environment'] },
+    },
+    {
+      name: 'bw_list_bpf_instances',
+      description: 'List the process instances of a BPF template, of all versions or of one.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          environment: BPF_ENVIRONMENT,
+          template_id: BPF_TEMPLATE,
+          version: { type: 'string', description: 'Only instances of this template version (e.g. "0003"). Default: all versions.' },
+          format: BPF_FORMAT,
+        },
+        required: ['environment', 'template_id'],
+      },
+    },
+    {
+      name: 'bw_get_bpf_instance',
+      description:
+        'Read one BPF process instance: status, context values, owner, template version, and its activity instances with ordinal, name, value of the driving dimension, status, performers and id. ' +
+        'Says so when the instance runs on an earlier template version than the released one.',
+      inputSchema: { type: 'object', properties: { environment: BPF_ENVIRONMENT, instance_id: BPF_INSTANCE, format: BPF_FORMAT }, required: ['environment', 'instance_id'] },
+    },
+    {
+      name: 'bw_list_bpf_todo',
+      description: 'The BPF to-do list of the calling user: the process instances with something to do, or with instance_id the activities of that instance.',
+      inputSchema: {
+        type: 'object',
+        properties: { environment: BPF_ENVIRONMENT, instance_id: { type: 'string', description: 'Instance whose activities to list. Default: the instances.' }, format: BPF_FORMAT },
+        required: ['environment'],
+      },
+    },
+    {
+      name: 'bw_list_bpf_reopen_activities',
+      description: 'List the activities of a BPF process instance that can be reopened.',
+      inputSchema: { type: 'object', properties: { environment: BPF_ENVIRONMENT, instance_id: BPF_INSTANCE, format: BPF_FORMAT }, required: ['environment', 'instance_id'] },
+    },
+    {
+      name: 'bw_create_bpf_instance',
+      description:
+        'Create a process instance of a BPF template: one context value per identity dimension, in internal format, and the owners. ' +
+        'Uses the released version of the template, refuses when a context value is missing, assigns performers and reviewers to the activity instances when given, and starts the instance when asked to.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          environment: BPF_ENVIRONMENT,
+          template_id: BPF_TEMPLATE,
+          context: {
+            type: 'array',
+            description: 'One value per identity dimension of the template.',
+            items: {
+              type: 'object',
+              properties: {
+                dimension: { type: 'string', description: 'Identity dimension (InfoObject).' },
+                member: { type: 'string', description: 'Value in internal format; for a compounded characteristic the composed key.' },
+              },
+              required: ['dimension', 'member'],
+            },
+          },
+          owners: { type: 'array', items: { type: 'string' }, description: 'Users who own the instance (e.g. ["USERNAME"]).' },
+          template_version: { type: 'string', description: 'Expected template version. An instance is created on the released version only; another version is refused.' },
+          start: { type: 'boolean', description: 'Start the instance right after creating it (default false).' },
+          performers: { type: 'array', items: { type: 'string' }, description: "Users who perform the activities; assigned to every activity instance right after creating. Without performers the activities are in nobody's to-do list." },
+          performer_teams: { type: 'array', items: { type: 'string' }, description: 'Teams who perform the activities, assigned the same way.' },
+          reviewers: { type: 'array', items: { type: 'string' }, description: 'Users who review the activities, assigned the same way. Needed when an activity requires a review.' },
+          reviewer_teams: { type: 'array', items: { type: 'string' }, description: 'Teams who review the activities, assigned the same way.' },
+        },
+        required: ['environment', 'template_id', 'context', 'owners'],
+      },
+    },
+    ...(['start', 'suspend', 'resume', 'reset', 'finalize', 'archive'] as const).map((verb) => ({
+      name: `bw_${verb}_bpf_instance`,
+      description: BPF_INSTANCE_VERBS[verb],
+      inputSchema: {
+        type: 'object' as const,
+        properties: { environment: BPF_ENVIRONMENT, instance_id: BPF_INSTANCE },
+        required: ['environment', 'instance_id'],
+      },
+    })),
+    {
+      name: 'bw_delete_bpf_instance',
+      description: 'Delete a BPF process instance. An instance is deleted while suspended: a running one is refused unless suspend_first asks to suspend it in the same call. A finalized instance cannot be deleted, only archived.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          environment: BPF_ENVIRONMENT,
+          instance_id: BPF_INSTANCE,
+          suspend_first: { type: 'boolean', description: 'Suspend an instance that is active or waits to be finalized before deleting it (default false).' },
+        },
+        required: ['environment', 'instance_id'],
+      },
+    },
+    {
+      name: 'bw_change_bpf_instance_owner',
+      description: 'Change the owner of a BPF process instance. The users given replace the owners in place; a team cannot own an instance.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          environment: BPF_ENVIRONMENT,
+          instance_id: BPF_INSTANCE,
+          owners: { type: 'array', items: { type: 'string' }, description: 'The users who own the instance from now on.' },
+        },
+        required: ['environment', 'instance_id', 'owners'],
+      },
+    },
+    {
+      name: 'bw_set_bpf_activity_performers',
+      description:
+        'Set the performers and reviewers of the activity instances of a BPF process instance: of all of them, or of the one that activity (with member) or activity_instance_id names. ' +
+        'The users and teams given for a role replace the people in that role; a role that is not given keeps them. ' +
+        "An activity instance without a performer is in nobody's to-do list and cannot be completed, and one that requires a review needs a reviewer.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          environment: BPF_ENVIRONMENT,
+          instance_id: BPF_INSTANCE,
+          performers: { type: 'array', items: { type: 'string' }, description: 'Users who perform the activity from now on (e.g. ["USERNAME"]).' },
+          performer_teams: { type: 'array', items: { type: 'string' }, description: 'Teams who perform the activity from now on.' },
+          reviewers: { type: 'array', items: { type: 'string' }, description: 'Users who review the activity from now on.' },
+          reviewer_teams: { type: 'array', items: { type: 'string' }, description: 'Teams who review the activity from now on.' },
+          activity: { type: ['string', 'number'], description: 'Only this activity, by name or ordinal. Default: every activity instance.' },
+          member: { type: 'string', description: 'Value of the driving dimension, where the activity has an instance per value.' },
+          activity_instance_id: { type: 'string', description: 'Only this activity instance, by id.' },
+        },
+        required: ['environment', 'instance_id'],
+      },
+    },
+    ...(['complete', 'reopen', 'approve', 'reject'] as const).map((verb) => ({
+      name: `bw_${verb}_bpf_activity`,
+      description: BPF_ACTIVITY_VERBS[verb],
+      inputSchema: {
+        type: 'object' as const,
+        properties: {
+          environment: BPF_ENVIRONMENT,
+          activity_instance_id: { type: 'string', description: 'Id of the activity instance. Or pass instance_id with activity and member.' },
+          instance_id: { type: 'string', description: 'Process instance; with it the new status is read back and checked. Without it the change is not confirmed.' },
+          activity: { type: ['string', 'number'], description: 'Activity by name or ordinal, together with instance_id.' },
+          member: { type: 'string', description: 'Value of the driving dimension, where the activity has an instance per value.' },
+        },
+        required: ['environment'],
+      },
+    })),
 ];
 
 // ── Tool handlers ─────────────────────────────────────────────────────────────
@@ -8170,6 +8813,8 @@ async function handleToolCall(
           infoprovider: args?.infoprovider as string | undefined,
           description: args?.description as string | undefined,
           copy_from: args?.copy_from as string | undefined,
+          package: args?.package as string | undefined,
+          transport: args?.transport as string | undefined,
         });
         break;
 
@@ -8679,6 +9324,10 @@ async function handleToolCall(
         );
         break;
 
+      case 'bw_check_query_component':
+        text = await bwCheckQueryComponent(client, args as unknown as Parameters<typeof bwCheckQueryComponent>[1]);
+        break;
+
       case 'bw_set_query_roles':
         text = await bwSetQueryRoles(
           client,
@@ -9106,6 +9755,127 @@ async function handleToolCall(
           transportRequest: args?.transport_request as string,
           user: args?.user as string,
         });
+        break;
+
+      case 'bw_list_bpf_templates':
+        text = await bwListBpfTemplates(client, args as unknown as Parameters<typeof bwListBpfTemplates>[1]);
+        break;
+      case 'bw_list_bpf_template_versions':
+        text = await bwListBpfTemplateVersions(client, args as unknown as Parameters<typeof bwListBpfTemplateVersions>[1]);
+        break;
+      case 'bw_get_bpf_template':
+        text = await bwGetBpfTemplate(client, args as unknown as Parameters<typeof bwGetBpfTemplate>[1]);
+        break;
+      case 'bw_get_bpf_report_variables':
+        text = await bwGetBpfReportVariables(client, args as unknown as Parameters<typeof bwGetBpfReportVariables>[1]);
+        break;
+      case 'bw_list_bpf_web_applications':
+        text = await bwListBpfWebApplications(client, (args ?? {}) as unknown as Parameters<typeof bwListBpfWebApplications>[1]);
+        break;
+      case 'bw_create_bpf_template':
+        text = await bwCreateBpfTemplate(client, args as unknown as Parameters<typeof bwCreateBpfTemplate>[1]);
+        break;
+      case 'bw_copy_bpf_template':
+        text = await bwCopyBpfTemplate(client, args as unknown as Parameters<typeof bwCopyBpfTemplate>[1]);
+        break;
+      case 'bw_new_bpf_template_version':
+        text = await bwNewBpfTemplateVersion(client, args as unknown as BpfTemplateTarget);
+        break;
+      case 'bw_edit_bpf_template':
+        text = await bwEditBpfTemplate(client, args as unknown as BpfTemplateTarget);
+        break;
+      case 'bw_update_bpf_template':
+        text = await bwUpdateBpfTemplate(client, args as unknown as Parameters<typeof bwUpdateBpfTemplate>[1]);
+        break;
+      case 'bw_validate_bpf_template':
+        text = await bwValidateBpfTemplate(client, args as unknown as BpfTemplateTarget);
+        break;
+      case 'bw_activate_bpf_template':
+        text = await bwActivateBpfTemplate(client, args as unknown as BpfTemplateTarget);
+        break;
+      case 'bw_unlock_bpf_template':
+        text = await bwUnlockBpfTemplate(client, args as unknown as BpfTemplateTarget);
+        break;
+      case 'bw_delete_bpf_template_draft':
+        text = await bwDeleteBpfTemplateDraft(client, args as unknown as BpfTemplateTarget);
+        break;
+      case 'bw_add_bpf_template_to_transport':
+        text = await bwAddBpfTemplateToTransport(client, args as unknown as Parameters<typeof bwAddBpfTemplateToTransport>[1]);
+        break;
+      case 'bw_add_bpf_activity':
+        text = await bwAddBpfActivity(client, args as unknown as Parameters<typeof bwAddBpfActivity>[1]);
+        break;
+      case 'bw_update_bpf_activity':
+        text = await bwUpdateBpfActivity(client, args as unknown as Parameters<typeof bwUpdateBpfActivity>[1]);
+        break;
+      case 'bw_remove_bpf_activity':
+        text = await bwRemoveBpfActivity(client, args as unknown as Parameters<typeof bwRemoveBpfActivity>[1]);
+        break;
+      case 'bw_move_bpf_activity':
+        text = await bwMoveBpfActivity(client, args as unknown as Parameters<typeof bwMoveBpfActivity>[1]);
+        break;
+      case 'bw_add_bpf_action':
+        text = await bwAddBpfAction(client, args as unknown as Parameters<typeof bwAddBpfAction>[1]);
+        break;
+      case 'bw_update_bpf_action':
+        text = await bwUpdateBpfAction(client, args as unknown as Parameters<typeof bwUpdateBpfAction>[1]);
+        break;
+      case 'bw_remove_bpf_action':
+        text = await bwRemoveBpfAction(client, args as unknown as Parameters<typeof bwRemoveBpfAction>[1]);
+        break;
+      case 'bw_move_bpf_action':
+        text = await bwMoveBpfAction(client, args as unknown as Parameters<typeof bwMoveBpfAction>[1]);
+        break;
+      case 'bw_get_bpf_monitor':
+        text = await bwGetBpfMonitor(client, args as unknown as Parameters<typeof bwGetBpfMonitor>[1]);
+        break;
+      case 'bw_list_bpf_instances':
+        text = await bwListBpfInstances(client, args as unknown as Parameters<typeof bwListBpfInstances>[1]);
+        break;
+      case 'bw_get_bpf_instance':
+        text = await bwGetBpfInstance(client, args as unknown as Parameters<typeof bwGetBpfInstance>[1]);
+        break;
+      case 'bw_list_bpf_todo':
+        text = await bwListBpfTodo(client, args as unknown as Parameters<typeof bwListBpfTodo>[1]);
+        break;
+      case 'bw_list_bpf_reopen_activities':
+        text = await bwListBpfReopenActivities(client, args as unknown as Parameters<typeof bwListBpfReopenActivities>[1]);
+        break;
+      case 'bw_create_bpf_instance':
+        text = await bwCreateBpfInstance(client, args as unknown as Parameters<typeof bwCreateBpfInstance>[1]);
+        break;
+      case 'bw_start_bpf_instance':
+      case 'bw_suspend_bpf_instance':
+      case 'bw_resume_bpf_instance':
+      case 'bw_reset_bpf_instance':
+      case 'bw_finalize_bpf_instance':
+      case 'bw_archive_bpf_instance': {
+        const verb = name.slice('bw_'.length, -'_bpf_instance'.length);
+        text = await bwBpfInstanceAction(
+          client,
+          (verb === 'archive' ? 'ARCHIVE' : verb) as Parameters<typeof bwBpfInstanceAction>[1],
+          args as unknown as Parameters<typeof bwBpfInstanceAction>[2],
+        );
+        break;
+      }
+      case 'bw_delete_bpf_instance':
+        text = await bwDeleteBpfInstance(client, args as unknown as Parameters<typeof bwDeleteBpfInstance>[1]);
+        break;
+      case 'bw_change_bpf_instance_owner':
+        text = await bwChangeBpfInstanceOwner(client, args as unknown as Parameters<typeof bwChangeBpfInstanceOwner>[1]);
+        break;
+      case 'bw_set_bpf_activity_performers':
+        text = await bwSetBpfActivityPerformers(client, args as unknown as Parameters<typeof bwSetBpfActivityPerformers>[1]);
+        break;
+      case 'bw_complete_bpf_activity':
+      case 'bw_reopen_bpf_activity':
+      case 'bw_approve_bpf_activity':
+      case 'bw_reject_bpf_activity':
+        text = await bwBpfActivityAction(
+          client,
+          name.slice('bw_'.length, -'_bpf_activity'.length) as Parameters<typeof bwBpfActivityAction>[1],
+          args as unknown as Parameters<typeof bwBpfActivityAction>[2],
+        );
         break;
 
       default:

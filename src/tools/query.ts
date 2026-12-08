@@ -9,6 +9,7 @@ import {
   bwSeg,
   stripInfoAreaSentinel,
 } from '../bw-client.js';
+import { readForSave, emptyTextNote, type SaveRead } from './query_update.js';
 
 // Fallback version range used when the discovery document does not advertise a
 // query media type. The exact query version depends on the BW backend SP level,
@@ -1229,6 +1230,8 @@ export function parseQueryDocument(
     planning: {
       inputMode: planningNode?.['@_inputMode'] === 'true' || planningNode?.['@_inputMode'] === true,
       symmetrical: planningNode?.['@_symmetrical'] === 'true' || planningNode?.['@_symmetrical'] === true,
+      newLines: planningNode?.['@_newLines'] === 'true' || planningNode?.['@_newLines'] === true,
+      readPosted: planningNode?.['@_readPosted'] === 'true' || planningNode?.['@_readPosted'] === true,
     },
     resultPosition: {
       onTop: resultPosNode?.['@_onTop'] === 'true' || resultPosNode?.['@_onTop'] === true,
@@ -1443,11 +1446,13 @@ export interface CreateQueryArgs {
   infoprovider?: string;
   description?: string;
   copy_from?: string;
+  package?: string;
+  transport?: string;
 }
 
 /**
  * bw_create_query — create a new, consistent BW Query (TLOGO ELEM) on an
- * InfoProvider in package $TMP. With copy_from, the new query is created as a full
+ * InfoProvider, in package $TMP unless another is given. With copy_from, the new query is created as a full
  * copy of an existing query (the server copies the entire source content).
  *
  * Wire protocol per payloads/query_create.md (and payloads/query_copy.md for the
@@ -1459,9 +1464,6 @@ export interface CreateQueryArgs {
  *                                copy adds copyFromObjectName={SOURCE_UPPER}
  * 5. GET query/{name}/a        → verify persistence
  * 6. POST comp/enq action=unlock
- *
- * Only package $TMP is supported; transportable packages are a documented open
- * point (see payloads/query_create.md) and are not implemented.
  */
 export async function bwCreateQuery(
   client: BwClient,
@@ -1472,10 +1474,16 @@ export async function bwCreateQuery(
   const description = args.description ?? args.query_name;
   const copyFromUpper = args.copy_from?.toUpperCase();
   const copyFromLower = args.copy_from?.toLowerCase();
+  const pkg = (args.package ?? '$TMP').toUpperCase();
+  const transport = args.transport?.trim().toUpperCase();
+  if (transport && pkg === '$TMP') {
+    throw new Error('transport is only meaningful together with a transportable package.');
+  }
 
   // Resolve the InfoProvider. When copying, validate the source and — if no
   // infoprovider was given — derive it from the source query's providerName.
   let iprovUpper: string;
+  let sourceRead: SaveRead | undefined;
   if (copyFromLower) {
     const srcExist = await client.rawGet(
       `/sap/bw/modeling/queryint?action=compexist&compid=${copyFromLower}&type=ELEM`,
@@ -1483,11 +1491,13 @@ export async function bwCreateQuery(
     if (srcExist.headers['compexist'] !== 'true') {
       throw new Error(`Source query '${copyFromUpper}' does not exist (compexist != true).`);
     }
+    // The backend copies the texts of the session language only, so the copy runs in the
+    // language readForSave picks for the source.
+    sourceRead = await readForSave(`/sap/bw/modeling/query/${bwSeg(copyFromLower)}/a`, queryAccept(), copyFromLower, 'copy');
     if (args.infoprovider) {
       iprovUpper = args.infoprovider.toUpperCase();
     } else {
-      const srcGet = await client.get(`/sap/bw/modeling/query/${bwSeg(copyFromLower)}/a`, queryAccept());
-      const mainOpen = srcGet.body.match(/<Qry:mainComponent\b[^>]*>/)?.[0] ?? '';
+      const mainOpen = sourceRead.body.match(/<Qry:mainComponent\b[^>]*>/)?.[0] ?? '';
       const prov = mainOpen.match(/\bproviderName="([^"]+)"/)?.[1];
       if (!prov) {
         throw new Error(
@@ -1560,7 +1570,7 @@ export async function bwCreateQuery(
 
   try {
     // Step 4: Build the create XML (see payloads/query_create.md).
-    const language     = process.env.BW_LANGUAGE ?? 'DE';
+    const language     = sourceRead?.saveLanguage ?? process.env.BW_LANGUAGE ?? 'DE';
     const timestamp    = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
     const descEsc      = escapeXml(description);
 
@@ -1570,7 +1580,7 @@ export async function bwCreateQuery(
   <Qry:mainComponent xsi:type="Qry:Query" id="${elemuid}" componentVersion="110" providerName="${iprovUpper}" reusable="true" technicalName="${nameUpper}" sheetId="!VIRTUAL-003">
     <Qry:description default="false" value="${descEsc}"/>
     <Qry:entityProperties adtcore:changedAt="${timestamp}" adtcore:changedBy="${responsible}" adtcore:createdAt="${timestamp}" adtcore:createdBy="${responsible}" adtcore:description="${descEsc}" adtcore:language="${language}" adtcore:name="${nameUpper}" adtcore:type="ELEM" adtcore:masterLanguage="${language}" adtcore:masterSystem="${masterSystem}" adtcore:responsible="${responsible}">
-      <adtcore:packageRef adtcore:packageName="$TMP" adtcore:type="ELEM"/>
+      <adtcore:packageRef adtcore:packageName="${escapeXml(pkg)}" adtcore:type="ELEM"/>
     </Qry:entityProperties>
     <Qry:priorities>
       <Qry:scaling/>
@@ -1595,15 +1605,16 @@ export async function bwCreateQuery(
 </Qry:queryResource>`;
 
     // Step 5: Create POST on a fresh client (session isolation from the lock).
-    const client2 = createClientFromEnv();
+    const client2 = createClientFromEnv(sourceRead?.saveLanguage);
     const csrf2 = await client2.getCsrfToken();
     // Copy adds copyFromObjectName={SOURCE_UPPER} before compuid (payloads/query_copy.md).
     const copyParam = copyFromUpper ? `copyFromObjectName=${copyFromUpper}&` : '';
+    const corrParam = transport ? `corrNr=${encodeURIComponent(transport)}&` : '';
     const createResponse = await client2.rawPost(
-      `/sap/bw/modeling/query/${bwSeg(nameLower)}/a?${copyParam}compuid=${elemuid}&lockHandle=${lockHandle}`,
+      `/sap/bw/modeling/query/${bwSeg(nameLower)}/a?${copyParam}compuid=${elemuid}&${corrParam}lockHandle=${lockHandle}`,
       xmlBody,
       {
-        'Development-Class': '$TMP',
+        'Development-Class': pkg,
         'ELEMUID': elemuid,
         'Content-Type': `application/xml, ${queryWriteMediaType()}`,
         'Accept': queryAccept(),
@@ -1645,6 +1656,10 @@ export async function bwCreateQuery(
       process.stderr.write(`Warning: failed to unlock query/${nameLower} after creation: ${unlockErr}\n`);
     }
 
+    const textNotes = sourceRead
+      ? [...(sourceRead.note ? [sourceRead.note] : []), ...emptyTextNote(sourceRead.body, sourceRead.language, 'copy')]
+      : [];
+
     return JSON.stringify({
       success: true,
       query_name: nameUpper,
@@ -1652,13 +1667,20 @@ export async function bwCreateQuery(
       infoprovider_tlogo: infoproviderTlogo,
       infoarea,
       elemuid,
+      package: pkg,
+      ...(transport ? { transport } : {}),
+      ...(pkg !== '$TMP' && !transport
+        ? { note: `No transport was given: the query is assigned to package ${pkg} but not recorded in a transport request.` }
+        : {}),
       ...(copyFromUpper ? { copied_from: copyFromUpper } : {}),
+      ...(sourceRead?.saveLanguage ? { copy_language: sourceRead.saveLanguage } : {}),
       check_messages: checkMessages,
+      ...(textNotes.length ? { text_notes: textNotes } : {}),
       message: copyFromUpper
         ? `Query '${nameUpper}' created as a copy of '${copyFromUpper}' on InfoProvider '${iprovUpper}' ` +
-          `in package $TMP, including the full source content (layout, filter, variables, key figures).`
+          `in package ${pkg}, including the full source content (layout, filter, variables, key figures).`
         : `Query '${nameUpper}' created empty and consistent on InfoProvider '${iprovUpper}' ` +
-          `in package $TMP. It has no rows, columns, or key figures yet.`,
+          `in package ${pkg}. It has no rows, columns, or key figures yet.`,
     });
   } catch (err) {
     // The lock was acquired; attempt to release it before rethrowing.

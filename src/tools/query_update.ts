@@ -1,6 +1,7 @@
 import { BwClient, createClientFromEnv, bwSeg, lockSessionHeader } from '../bw-client.js';
 import { QUERY_ACCEPT_LIST, queryAccept, queryWriteMediaType, variableAccept, ckfAccept, rkfAccept, structureAccept } from './query.js';
 import { TEXT_NODE } from './hierarchy.js';
+import { linkedComponentsNote } from './query_check.js';
 
 /**
  * Query update tools (bw_update_query_layout, bw_update_query_filter).
@@ -637,8 +638,17 @@ const listNames = (names: string[]): string =>
  * So when the logon language lacks texts the master language has, the document is read and
  * saved in the master language instead. When each of the two lacks texts the other has, no
  * save keeps them all, and the edit is refused.
+ *
+ * A copy made by the backend has the same limit: it takes over the texts of the session
+ * language only. With `purpose` "copy" the source is read the same way and the messages speak
+ * of the copy.
  */
-export async function readForSave(path: string, accept: string, objectName: string): Promise<SaveRead> {
+export async function readForSave(
+  path: string,
+  accept: string,
+  objectName: string,
+  purpose: 'save' | 'copy' = 'save',
+): Promise<SaveRead> {
   const url = `${path}${path.includes('?') ? '&' : '?'}forceCacheUpdate=true`;
   const reader = createClientFromEnv();
   let result = await reader.get(url, accept);
@@ -653,20 +663,27 @@ export async function readForSave(path: string, accept: string, objectName: stri
     if (diff && diff.missing.length > 0) {
       const logonName = logon ? `the logon language ${logon}` : 'the logon language';
       if (diff.lost.length > 0) {
+        const reason = purpose === 'copy'
+          ? `cannot be copied without losing texts. A copy takes over the texts of one language only and leaves ` +
+            `every element without a text in it empty.`
+          : `cannot be saved without losing texts. A save rewrites the texts of one ` +
+            `language and marks every element without a text in it as empty.`;
         throw new Error(
-          `${objectName.toUpperCase()} cannot be saved without losing texts. A save rewrites the texts of one ` +
-          `language and marks every element without a text in it as empty. ${diff.missing.length} element(s) have ` +
+          `${objectName.toUpperCase()} ${reason} ${diff.missing.length} element(s) have ` +
           `a text in the master language ${master} and none in ${logonName} (${listNames(diff.missing)}); ` +
           `${diff.lost.length} element(s) have a text in ${logonName} and none in ${master} (${listNames(diff.lost)}). ` +
-          `Connect in ${master} and give the second group a description, then repeat the edit.`
+          `Connect in ${master} and give the second group a description, then repeat the ${purpose === 'copy' ? 'copy' : 'edit'}.`
         );
       }
       result = inMaster;
       saveLanguage = master;
-      note =
-        `Saved in ${master}, the master language of ${objectName.toUpperCase()}: ${diff.missing.length} element(s) ` +
-        `have no text in ${logonName} (${listNames(diff.missing)}), and a save in that language would have stored ` +
-        `them as empty. Descriptions set by this call are ${master} texts.`;
+      note = purpose === 'copy'
+        ? `Copied in ${master}, the master language of ${objectName.toUpperCase()}: ${diff.missing.length} element(s) ` +
+          `have no text in ${logonName} (${listNames(diff.missing)}), and a copy in that language would have left ` +
+          `them without a text. The description of the copy is stored in ${master}.`
+        : `Saved in ${master}, the master language of ${objectName.toUpperCase()}: ${diff.missing.length} element(s) ` +
+          `have no text in ${logonName} (${listNames(diff.missing)}), and a save in that language would have stored ` +
+          `them as empty. Descriptions set by this call are ${master} texts.`;
     }
   }
 
@@ -682,11 +699,19 @@ export async function readForSave(path: string, accept: string, objectName: stri
  * BW stores each as "no text"; whether a text in a language other than the two compared by
  * readForSave exists cannot be seen from the document.
  */
-export function emptyTextNote(doc: string, language: string | undefined): string[] {
+export function emptyTextNote(doc: string, language: string | undefined, purpose: 'save' | 'copy' = 'save'): string[] {
   const empty = descriptionSlots(doc).filter((s) => s.own && s.empty && !s.component).map((s) => s.owner);
   if (empty.length === 0) return [];
+  const where = language ? ` in ${language}` : ' in the logon language';
+  if (purpose === 'copy') {
+    return [
+      `${empty.length} element(s) of the source have no text${where} and have none in the copy ` +
+      `(${listNames(empty)}). A text one of them carries in another language was not copied; ` +
+      `set a description to give it one.`,
+    ];
+  }
   return [
-    `${empty.length} element(s) have no text${language ? ` in ${language}` : ' in the logon language'} and are saved ` +
+    `${empty.length} element(s) have no text${where} and are saved ` +
     `as empty (${listNames(empty)}). A text one of them carries in another language is no longer shown; ` +
     `set a description to give it one.`,
   ];
@@ -744,6 +769,7 @@ export async function withQueryDocument(
     const messages = parseCheckResult(putResponse.body);
     if (read.note) messages.push(read.note);
     messages.push(...emptyTextNote(mutated, read.language));
+    messages.push(...(await linkedComponentsNote(client, queryName)));
     await client.get(`${path}?forceCacheUpdate=true`, queryAccept());
     return { messages };
   } finally {
@@ -1276,7 +1302,9 @@ export async function bwUpdateQueryFilter(
         summary.push(`set ${op.values!.length} value(s) on ${iobj}`);
       } else if (op.action === 'set_variable') {
         const resolved = resolvedVars.get(op.variable_name!.toLowerCase())!;
-        const iobj = resolved.characteristic.toUpperCase();
+        // A provider with field-based names carries the characteristic under another name than
+        // the variable's reference characteristic, so a given infoobject wins.
+        const iobj = (op.infoobject ?? resolved.characteristic).toUpperCase();
         // Embed the variable definition (and its transitive references) as
         // subComponents before mainComponent, skipping any already present.
         if (!hasSubComponentId(doc, resolved.componentId)) {
@@ -3446,7 +3474,71 @@ export interface UpdateQuerySettingsArgs {
   hierarchy_display_columns?: HierarchyDisplay;
   document_links?: DocumentLinks;
   used_as_infoprovider?: boolean;
+  planning_input_mode?: boolean;
+  planning_new_lines?: boolean;
+  planning_read_posted?: boolean;
+  variable_order?: string[];
   transport?: string;
+}
+
+/**
+ * Set attributes on the query's own planning element. Members carry a planning element of the
+ * same name, so the one meant is recognised by the attributes only the query-level element has.
+ */
+function setQueryPlanningAttrs(doc: string, attrs: Record<string, string>): string {
+  const region = locateMainComponentRegion(doc, 'planning settings');
+  const sub = doc.slice(region.start, region.end);
+  const m = /<Qry:planning\b(?=[^>]*\s(?:inputMode|symmetrical|newLines|readPosted)=)[^>]*?\/>/.exec(sub);
+  if (!m) throw new Error('The query document has no query-level planning element (planning settings).');
+  let element = m[0];
+  for (const [name, value] of Object.entries(attrs)) {
+    const attrRe = new RegExp(`\\s${escapeRegex(name)}="[^"]*"`);
+    const replacement = ` ${name}="${value}"`;
+    element = attrRe.test(element) ? element.replace(attrRe, replacement) : element.replace(/\/>$/, `${replacement}/>`);
+  }
+  const absStart = region.start + m.index;
+  return doc.slice(0, absStart) + element + doc.slice(absStart + m[0].length);
+}
+
+/**
+ * Reorder the variables of a query. The variable screen shows them in the order of their
+ * components in the document; components of other kinds keep their places, and variables that
+ * are not named follow the named ones in their current order.
+ */
+export function reorderQueryVariables(doc: string, order: string[]): string {
+  const wanted = order.map((n) => n.trim().toUpperCase());
+  const duplicate = wanted.find((n, i) => wanted.indexOf(n) !== i);
+  if (duplicate) throw new Error(`variable_order names ${duplicate} more than once.`);
+
+  const slots: { start: number; end: number; full: string; name: string }[] = [];
+  const re = /<Qry:subComponents\b[^>]*?(\/>|>[\s\S]*?<\/Qry:subComponents>)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(doc)) !== null) {
+    const openTag = m[0].match(/^<Qry:subComponents\b[^>]*?(?:\/?>)/)?.[0] ?? m[0];
+    if (!/xsi:type="Qry:Variable"/.test(openTag)) continue;
+    slots.push({
+      start: m.index,
+      end: m.index + m[0].length,
+      full: m[0],
+      name: (openTag.match(/\btechnicalName="([^"]+)"/)?.[1] ?? '').toUpperCase(),
+    });
+  }
+  const missing = wanted.filter((n) => !slots.some((s) => s.name === n));
+  if (missing.length > 0) {
+    throw new Error(
+      `variable_order names ${missing.join(', ')}, which the query does not use. ` +
+      `Variables of the query: ${slots.map((s) => s.name).join(', ') || '(none)'}.`
+    );
+  }
+  const reordered = [
+    ...wanted.map((n) => slots.find((s) => s.name === n)!),
+    ...slots.filter((s) => !wanted.includes(s.name)),
+  ];
+  let out = doc;
+  for (let i = slots.length - 1; i >= 0; i--) {
+    out = out.slice(0, slots[i].start) + reordered[i].full + out.slice(slots[i].end);
+  }
+  return out;
 }
 
 /**
@@ -3525,6 +3617,16 @@ function setQueryDescription(doc: string, descEsc: string): string {
  * provided settings are applied; the provider, technical name, and package cannot
  * be changed.
  */
+export const SIGN_PRESENTATIONS = ['inFrontOf', 'behind', 'inBrackets'];
+export const ZERO_PRESENTATION_KINDS = ['withCurrency', 'withoutCurrency', 'asSpace', 'custom'];
+
+/** The literal as the model spells it. BW replaces a literal it does not know with the default and reports success. */
+export function settingLiteral(parameter: string, value: string, literals: string[]): string {
+  const hit = literals.find((l) => l.toLowerCase() === value.trim().toLowerCase());
+  if (!hit) throw new Error(`${parameter} "${value}" is not valid; use one of ${literals.join(', ')}.`);
+  return hit;
+}
+
 export async function bwUpdateQuerySettings(
   client: BwClient,
   args: UpdateQuerySettingsArgs
@@ -3575,7 +3677,7 @@ export async function bwUpdateQuerySettings(
     }
 
     const zp: Record<string, string> = {};
-    if (args.zero_presentation_kind !== undefined) zp['kind'] = escapeXml(args.zero_presentation_kind);
+    if (args.zero_presentation_kind !== undefined) zp['kind'] = settingLiteral('zero_presentation_kind', args.zero_presentation_kind, ZERO_PRESENTATION_KINDS);
     if (args.zero_presentation_custom_value !== undefined) zp['customValue'] = escapeXml(args.zero_presentation_custom_value);
     if (Object.keys(zp).length > 0) {
       doc = setSettingElementAttrs(doc, 'zeroPresentation', zp, 'zero presentation');
@@ -3603,7 +3705,7 @@ export async function bwUpdateQuerySettings(
     }
 
     if (args.sign_presentation !== undefined) {
-      doc = setMainComponentAttr(doc, 'signPresentation', escapeXml(args.sign_presentation));
+      doc = setMainComponentAttr(doc, 'signPresentation', settingLiteral('sign_presentation', args.sign_presentation, SIGN_PRESENTATIONS));
       applied.push('sign_presentation');
     }
     if (args.suppress_repeated_key_values !== undefined) {
@@ -3621,6 +3723,23 @@ export async function bwUpdateQuerySettings(
     if (args.used_as_infoprovider !== undefined) {
       doc = setSettingElementAttrs(doc, 'runtimeProperties', { infoProviderSupport: bool(args.used_as_infoprovider) }, 'runtime properties');
       applied.push('used_as_infoprovider');
+    }
+
+    const pl: Record<string, string> = {};
+    if (args.planning_input_mode !== undefined) pl['inputMode'] = bool(args.planning_input_mode);
+    if (args.planning_new_lines !== undefined) pl['newLines'] = bool(args.planning_new_lines);
+    if (args.planning_read_posted !== undefined) pl['readPosted'] = bool(args.planning_read_posted);
+    if (Object.keys(pl).length > 0) {
+      doc = setQueryPlanningAttrs(doc, pl);
+      applied.push('planning');
+    }
+
+    if (args.variable_order !== undefined) {
+      if (!Array.isArray(args.variable_order) || args.variable_order.length === 0) {
+        throw new Error('variable_order must name at least one variable.');
+      }
+      doc = reorderQueryVariables(doc, args.variable_order);
+      applied.push('variable_order');
     }
 
     return doc;

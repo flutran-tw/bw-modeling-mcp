@@ -12,7 +12,7 @@ For the architecture and the full endpoint list, see [ARCHITECTURE.md](ARCHITECT
 
 ## Tool modes
 
-The server offers 21 tools by default, about a third of the tool payload of the full set in the
+The server offers 23 tools by default, about a third of the tool payload of the full set in the
 model's context; `BW_TOOL_MODE=full` offers every operation as a tool of its own instead, as documented
 in the reference below. Every operation stays reachable in the default mode: a focused tool stands for
 a group of full tools and selects one of them through its `type` (reads) or `operation` (everything
@@ -29,9 +29,9 @@ full list keeps working.
 
 | Focused tool | Selector | Operations (full tool in brackets) |
 |---|---|---|
-| `bw_read` | `type` | `adso` (get_adso), `iobj` (get_infoobject), `area` (get_infoarea), `trcs` (get_infosource), `trfn` (get_transformation), `dtpa` (get_dtp), `query` (get_query), `hcpr` (get_composite_provider), `ckf` (get_ckf), `rkf` (get_rkf), `structure` (get_structure), `variable` (get_variable), `rsds` (get_datasource), `lsys` (get_source_system), `dest` (get_open_hub), `rspc` (get_process_chain), `process_variant` (get_process_variant), `alvl` (get_aggregation_level), `plse` (get_planning_function), `plsq` (get_planning_sequence), `planning_filter` (get_planning_filter), `planning_properties` (get_planning_properties), `conversion_type` (get_conversion_type), `hierarchy` (get_hierarchy), `push_schema` (get_push_schema), `afo_workbook` (get_afo_workbook), `query_roles` (get_query_roles) |
-| `bw_find` | `operation` | `search` (search), `xref` (xref), `contents` (list_contents), `dataflow` (get_dataflow), `dtps` (get_dtps), `source_systems` (list_source_systems), `datasources` (list_datasources), `remote_entities` (list_remote_entities), `afo_workbooks` (list_afo_workbooks), `roles` (get_roles), `role_queries` (get_role_queries), `metadata_tables` (read_metadata_tables), `system_profile` (system_profile) |
-| `bw_monitor` | `operation` | `requests` (list_requests), `request` (get_request), `chain_runs` (list_process_chain_runs), `chain_run_detail` (get_process_chain_run_detail), `chain_last_status` (list_process_chain_last_status), `remodeling_requests` (list_remodeling_requests), `remodeling_request` (get_remodeling_request), `query_statistics` (query_statistics) |
+| `bw_read` | `type` | `adso` (get_adso), `iobj` (get_infoobject), `area` (get_infoarea), `trcs` (get_infosource), `trfn` (get_transformation), `dtpa` (get_dtp), `query` (get_query), `hcpr` (get_composite_provider), `ckf` (get_ckf), `rkf` (get_rkf), `structure` (get_structure), `variable` (get_variable), `rsds` (get_datasource), `lsys` (get_source_system), `dest` (get_open_hub), `rspc` (get_process_chain), `process_variant` (get_process_variant), `alvl` (get_aggregation_level), `plse` (get_planning_function), `plsq` (get_planning_sequence), `planning_filter` (get_planning_filter), `planning_properties` (get_planning_properties), `conversion_type` (get_conversion_type), `hierarchy` (get_hierarchy), `push_schema` (get_push_schema), `afo_workbook` (get_afo_workbook), `query_roles` (get_query_roles), `query_check` (check_query_component), `bpf_template` (get_bpf_template), `bpf_instance` (get_bpf_instance) |
+| `bw_find` | `operation` | `search` (search), `xref` (xref), `contents` (list_contents), `dataflow` (get_dataflow), `dtps` (get_dtps), `source_systems` (list_source_systems), `datasources` (list_datasources), `remote_entities` (list_remote_entities), `afo_workbooks` (list_afo_workbooks), `roles` (get_roles), `role_queries` (get_role_queries), `metadata_tables` (read_metadata_tables), `system_profile` (system_profile), `bpf_templates` (list_bpf_templates), `bpf_template_versions` (list_bpf_template_versions), `bpf_report_variables` (get_bpf_report_variables), `bpf_web_applications` (list_bpf_web_applications) |
+| `bw_monitor` | `operation` | `requests` (list_requests), `request` (get_request), `chain_runs` (list_process_chain_runs), `chain_run_detail` (get_process_chain_run_detail), `chain_last_status` (list_process_chain_last_status), `remodeling_requests` (list_remodeling_requests), `remodeling_request` (get_remodeling_request), `query_statistics` (query_statistics), `bpf_monitor` (get_bpf_monitor), `bpf_instances` (list_bpf_instances), `bpf_todo` (list_bpf_todo), `bpf_reopen_activities` (list_bpf_reopen_activities) |
 | `bw_query_data` | `operation` | `run` (query_data) |
 | `bw_data` | `operation` | `filter_values` (get_filter_values), `preview_datasource` (preview_datasource), `push` (push_data), `delete_selective` (delete_adso_data_selective), `save_afo_workbook` (save_afo_workbook) |
 | `bw_activate` | `operation` | `activate` (activate), `check` (check), `unlock` (unlock), `activate_process_chain` (activate_process_chain) |
@@ -48,6 +48,8 @@ full list keeps working.
 | `bw_write_query` | `operation` | `create` (create_query), `update_layout` (update_query_layout), `update_filter` (update_query_filter), `update_key_figures` (update_query_key_figures), `update_characteristic` (update_query_characteristic), `update_cells` (update_query_cells), `update_exceptions` (update_query_exceptions), `update_settings` (update_query_settings), `create_rkf` (create_rkf), `update_rkf` (update_rkf), `create_ckf` (create_ckf), `update_ckf` (update_ckf), `create_structure` (create_structure), `update_structure` (update_structure), `create_variable` (create_variable), `update_variable` (update_variable), `set_roles` (set_query_roles) |
 | `bw_write_planning` | `operation` | `create_aggregation_level` (create_aggregation_level), `update_aggregation_level` (update_aggregation_level), `create_function` (create_planning_function), `update_function` (update_planning_function), `create_sequence` (create_planning_sequence), `update_sequence` (update_planning_sequence), `create_filter` (create_planning_filter), `update_filter` (update_planning_filter), `create_conversion_type` (create_conversion_type) |
 | `bw_write_process_chain` | `operation` | `create` (create_process_chain), `update` (update_process_chain), `append_dtp` (append_process_chain_dtp), `swap_dtp` (swap_process_chain_dtp), `add_program` (add_process_chain_program), `add_decision` (add_process_chain_decision), `add_plswitch` (add_process_chain_plswitch), `add_edge` (add_process_chain_edge), `remove_edge` (remove_process_chain_edge), `remove_step` (remove_process_chain_step), `add_error_links` (add_process_chain_error_links), `create_decision_variant` (create_decision_variant) |
+| `bw_write_bpf` | `operation` | `create_template` (create_bpf_template), `copy_template` (copy_bpf_template), `new_version` (new_bpf_template_version), `edit` (edit_bpf_template), `update_template` (update_bpf_template), `validate` (validate_bpf_template), `activate` (activate_bpf_template), `unlock` (unlock_bpf_template), `delete_draft` (delete_bpf_template_draft), `add_to_transport` (add_bpf_template_to_transport), `add_activity` (add_bpf_activity), `update_activity` (update_bpf_activity), `remove_activity` (remove_bpf_activity), `move_activity` (move_bpf_activity), `add_action` (add_bpf_action), `update_action` (update_bpf_action), `remove_action` (remove_bpf_action), `move_action` (move_bpf_action) |
+| `bw_run_bpf` | `operation` | `create_instance` (create_bpf_instance), `start_instance` (start_bpf_instance), `suspend_instance` (suspend_bpf_instance), `resume_instance` (resume_bpf_instance), `reset_instance` (reset_bpf_instance), `finalize_instance` (finalize_bpf_instance), `archive_instance` (archive_bpf_instance), `delete_instance` (delete_bpf_instance), `change_instance_owner` (change_bpf_instance_owner), `set_activity_performers` (set_bpf_activity_performers), `complete_activity` (complete_bpf_activity), `reopen_activity` (reopen_bpf_activity), `approve_activity` (approve_bpf_activity), `reject_activity` (reject_bpf_activity) |
 | `bw_manage` | `operation` | `create_infoarea` (create_infoarea), `move_object` (move_object), `change_package` (change_package), `create_transport_task` (create_transport_task), `changeable_transports` (list_changeable_transports) |
 | `bw_describe` | — | the catalogue, or the full parameter definition of one operation |
 
@@ -68,6 +70,7 @@ full list keeps working.
 - [BW Query — modeling](#bw-query--modeling) — 20 tools
 - [BW Query — data & roles](#bw-query--data--roles) — 10 tools
 - [Integrated Planning](#integrated-planning) — 13 tools
+- [Business Process Flows](#business-process-flows) — 41 tools
 - [Conversion Types](#conversion-types) — 2 tools
 - [Process Chains — authoring](#process-chains--authoring) — 15 tools
 - [Process Chains — monitoring](#process-chains--monitoring) — 3 tools
@@ -424,13 +427,13 @@ Change an Open Hub Destination: description, the database options of a table des
 Read a BW Query definition — variables with where each one is used, filter logic (fixed values and variable references resolved), layout with full member lists, calculated key figures with recursively resolved formulas, restricted key figures with selection conditions, exceptions, cell definitions, and query settings. Grid cells are listed with the descriptions of the two members they sit on, help cells with their formula or selection, and cell formulas with their operands resolved to those labels rather than to cell ids. Each member carries its exception aggregation where one is set (`exc.agg=SUM(CHARACTERISTIC)` in the text form, `exceptionAggregation` in `raw`); a member that shows a reusable CKF reports the CKF's own setting next to it, since that is the one a formula referencing the CKF computes with. The status reflects the version that was read — a query has no activation step, and the server's own status field has been seen calling a query with a full A version inactive. Output format: `text` (default, compact human-readable summary) or `raw` (full parsed JSON). Each selection member names the key figure or calculated/restricted key figure behind it and its restrictions (`Selection:`); the header carries the query's component UID and the provider with its type and TLOGO, classic providers included. Each variable lists where the query uses it — filter, default value, the key date, a structure member, a formula, a CKF or RKF, an exception, condition or cell, or a text — and a variable referenced nowhere says so (`no use found in the query definition`) rather than leaving the reader to infer it. The settings carry the key date: the system date, a fixed date, or a variable with its name. Each characteristic in the layout that has a display hierarchy shows it on a line of its own: name or variable, active or only assigned, version, key date and the display options that differ from the default.
 
 ### `bw_create_query`
-Create a new, consistent Query (TLOGO ELEM) on an InfoProvider in package `$TMP`. Without `copy_from` the query is created empty and consistent (no rows, columns, or key figures yet). With `copy_from` it is created as a full copy of an existing query (layout, filter, variables, key figures); when no `infoprovider` is given it defaults to the source query's provider.
+Create a new, consistent Query (TLOGO ELEM) on an InfoProvider. The package defaults to `$TMP`; with `package` and `transport` the query is created in a transportable package and recorded in the request. Without `copy_from` the query is created empty and consistent (no rows, columns, or key figures yet). With `copy_from` it is created as a full copy of an existing query (layout, filter, variables, key figures); when no `infoprovider` is given it defaults to the source query's provider.
 
 ### `bw_update_query_layout`
 Edit the query layout — add/remove rows, columns, structures, and free characteristics. Accepts an optional `transport` request number for queries on a transportable package.
 
 ### `bw_update_query_filter`
-Edit the query filter — fixed value restrictions on characteristics. Accepts an optional `transport` request number.
+Edit the query filter — fixed value restrictions on characteristics and variables. `set_variable` restricts the reference characteristic of the variable, or the characteristic given as `infoobject` where the provider carries it under another name. Accepts an optional `transport` request number.
 
 ### `bw_update_query_key_figures`
 Edit the query key figures — add basic key figures, references to global RKFs/CKFs, and local formula members; set exception aggregation on formula members, display properties (decimals, scaling, hidden, sign inversion), planning properties (input readiness, disaggregation, constant selection) and the local calculation (calculate results as, calculate single values as, use single values for the result, cumulation); nest members under others and insert them at a position; remove members. An unknown property or calculation literal is refused rather than dropped. Formula members accept a recursive operator/operand tree covering the full BW operator catalog (basic, percentage, data, mathematical, trigonometric, and boolean operators plus ternary `IF`); operator codes are case-insensitive and their operand counts are validated before saving. An operand can be a formula variable (`{ "type": "variable", "variable_name": "..." }`); it is embedded in the query on save, and a characteristic variable is refused. Exception aggregation is refused on a selection member — a basic key figure or a CKF/RKF reference — because the backend drops it there without an error on a classic release and on BW/4HANA alike; set it on the CKF itself instead. An aggregation type outside the sixteen literals of the aggregation domain is refused too, rather than being stored as standard aggregation.
@@ -438,7 +441,7 @@ Edit the query key figures — add basic key figures, references to global RKFs/
 A member restriction can name a `hierarchy`: its values are then nodes of that hierarchy, and `node_variable` restricts by a hierarchy node variable, which is embedded in the query on save. `set_member_restrictions` replaces or removes the restriction of an existing member on one characteristic and keeps its key figure. `switch_hierarchy` moves every node restriction of the structure — fixed nodes and node variables alike — from `from_hierarchy` to `to_hierarchy` in one save, with `node_map` for nodes named differently in the new hierarchy; given a member, only that member is switched. Hierarchies and nodes are checked before the save. A node is a text node, given by its name, or a characteristic value in the tree, given by its external or internal key. Where a hierarchy holds a text node and a characteristic value of the same name, `node_type` (`"text"` or `"value"`) on the value says which one is meant; without it such a name is refused with both listed. `switch_hierarchy` takes the key of each node from the new hierarchy and keeps its kind where the new hierarchy has the name as both. `structure: "characteristics"` addresses the second structure of a query, the one without key figures. `add_structure` creates it in `structure_target` (rows or columns), at `position` among the characteristics and the key figure structure already there, with an optional `description`; BW does not save an empty structure, so it has to be followed by at least one `add_selection` in the same call. `add_selection` adds a member there and `add_formula` a formula — a delta or a percentage between two selections, for example — both at an optional `position`; a formula there computes with members of that structure, constants and formula variables, and an operand naming a key figure or a CKF/RKF is refused. Removing, hiding, restricting and reordering members work as in the key figure structure. Restricting one characteristic in both structures is refused, as in the modeling tools. Accepts an optional `transport` request number.
 
 ### `bw_update_query_settings`
-Edit query properties (settings). Accepts an optional `transport` request number.
+Edit query properties (settings): description, zero suppression, result position, sign and zero presentation, universal display hierarchy, document links, release as InfoProvider, the planning switches (`planning_input_mode`, `planning_new_lines`, `planning_read_posted`) and the order of the variables on the variable screen (`variable_order`). Accepts an optional `transport` request number.
 
 ### `bw_update_query_characteristic`
 Set the per-characteristic display and access properties of the rows, columns, and free-characteristics areas — display of result rows, display as key/text (with short/medium/long text), access type for result values (read mode), sorting, cumulation, display level, and the hierarchy assignment with its display options (expand-to-level, child node position, postable node values, single-child suppression, hierarchy sorting). Pass `"*"` as `infoobject` to apply one set of properties to every characteristic in the layout; every property also accepts `"default"` to drop the explicit value. Accepts an optional `transport` request number.
@@ -532,6 +535,9 @@ List all BW Queries published in the role hierarchy, grouped by role and folder.
 ### `bw_get_query_roles` _(Read only)_
 Return all roles and folders where a specific BW Query is currently published. Returns a clear "not published" message if the query has no role assignments.
 
+### `bw_check_query_component` _(Read only)_
+Check the stored definition of a query component — a query, a reusable structure, a filter, a restricted or calculated key figure, a variable — as the modeling tools do in expert mode. `component_name` names it, `version` the object version (`M` by default, `A`, or `B` for the backup version). The answer lists the reusable components it uses, the size of its definition, elements that are referenced but not stored, inconsistent entries (an orphaned cross reference, a formula step without its first or second operand) with whether they can be repaired automatically, and the messages of the check. It also says whether the component is linked with copies on other InfoProviders, which a change to it affects. The check changes nothing. Offered where the system publishes the service, which BW/4HANA does and SAP BW 7.5 does not. The tools that change a query or a reusable component add a note to their answer when the changed object has linked copies.
+
 ### `bw_set_query_roles`
 Publish or remove a BW Query from a role or folder. Parameters: `query_name`, `action` (`"add"` or `"remove"`), `target_type` (`"role"` or `"folder"`), `target_name` (role name attribute for role-level, folder txt for folder-level), `parent_role_name` (required when `target_type="folder"`). For add operations, the full role subtree is fetched automatically from `bw_get_roles` — no manual lookup needed.
 
@@ -577,6 +583,120 @@ Create a planning filter on an aggregation level with its restrictions in the sa
 
 ### `bw_update_planning_filter`
 Change a planning filter: set the values or the variable of a characteristic, replacing its current restriction, remove a restriction, or change the description. Restrictions not named stay as they are; a variable no longer used is dropped from the filter.
+
+---
+
+## Business Process Flows
+
+BPC Business Process Flows (BPF) of an embedded BPC environment, through the services the BPC web client uses. A template is stored in two parts: the template itself (header, identity dimensions, process owners, activities with their driving dimension) and, per activity and role, a workspace with the context bar and the actions a performer is offered. The tools read and write both. Every change works on the **draft**: a released template is read-only, so a change stops with that message unless `auto_new_version: true` asks the call to create the next version as a draft first. A new version copies every activity and workspace under new ids, so nothing is addressed by id — activities and actions are addressed by name or ordinal number — and every change answers with the draft as a fresh read returns it. The services answer HTTP 200 for failures too; the tools judge the answer by its body. Verified on BW/4HANA.
+
+### `bw_list_bpf_templates` _(Read only)_
+The templates of an `environment`: id, description, status (`A` released, `E` draft in editing), version, validity and who holds the lock. `format: "raw"` returns the JSON of the service, here and for every BPF read.
+
+### `bw_list_bpf_template_versions` _(Read only)_
+The versions of one template with status (`A` released — one per template, `I` earlier version, `E` draft in editing) and lock user.
+
+### `bw_get_bpf_template` _(Read only)_
+One template in full: header, identity dimensions, process owners, options, and the activities in the order of their ordinal with driving dimension and members. Per activity the actions of its workspace are resolved: type, name, target (workbook, query, or web application role / instance / alias), and for every variable or parameter whether it is filled **from the context**, has a **fixed value** (which one), or is **not prefilled**. Not prefilled — neither context nor a value — is what the web client stores right after the variables were fetched and none was set: the action looks complete and passes no context. Each such variable or parameter is listed again under `WARNINGS` at the end. Reads the released version by default; `version` or `draft: true` selects another, `resolve_actions: false` skips the workspaces.
+
+### `bw_get_bpf_report_variables` _(Read only)_
+The variables of an Analysis for Office workbook or a query (`object_type`) as an action can prefill them: per data source the variables with text, selection type, reference characteristic and whether they are mandatory. A variable can be filled from the workspace context only when its reference characteristic is an identity dimension or the driving dimension.
+
+### `bw_list_bpf_web_applications` _(Read only)_
+The web applications registered for BPC, which an action can open. With `role` and `instance` (or `alias`) the parameters of one: a parameter that refers to an InfoObject takes the context or a member, one without a reference takes a text. An application that is missing here is not registered in this system.
+
+### `bw_create_bpf_template`
+Create a template as a draft from `template_id` (at most 20 characters; a longer id is refused, because the service would cut it off), `description`, `identity_dimensions`, `owners` (and `owner_teams`) and the options `check_current_step_only` and `only_process_owner_reopen`.
+
+### `bw_copy_bpf_template`
+Copy `source_template_id` to a new `template_id`, as a draft, with its activities and workspaces.
+
+### `bw_new_bpf_template_version`
+Create the next version of a released template as a draft. The draft stays locked for the calling user until it is activated, deleted or unlocked; a draft left behind blocks everyone else.
+
+### `bw_edit_bpf_template`
+Take the draft into editing: locks it for the calling user.
+
+### `bw_update_bpf_template`
+Change the header of the draft: `description`, `identity_dimensions`, `owners`, `owner_teams`, the two options. Only what is passed changes; lists are replaced as a whole.
+
+### `bw_validate_bpf_template`
+Check the template as the web client does before activation. The answer carries the messages, the template and its warnings about what is not prefilled.
+
+### `bw_activate_bpf_template`
+Activate (release) the draft. The template is validated first, and a draft that fails the check is not sent to activation. A released version takes effect for **new** process instances only; the answer names the instances that stay on an earlier version. It also names the transport object, because the services record nothing on a request.
+
+### `bw_unlock_bpf_template`
+Release the lock on the draft.
+
+### `bw_delete_bpf_template_draft`
+Delete the draft with its workspaces. When the draft is the only version, the template itself is gone afterwards, and the answer says so. A template that has only released versions is not touched, and the answer names the report `RSBPCB_DELETE_BPF_TMPL`, the only way to delete a released template.
+
+### `bw_add_bpf_template_to_transport`
+Write the template to a transport request as `R3TR BBPF` — object name: the environment padded to 20 characters, then the template id — through the BW transport connection, with `transport` and `package`. The same mechanism as `bw_change_package`. It is not verified for this object type, and the transport connection reports success for a key it could not resolve as well: the answer says how to confirm the entry in the object list before the request is released. Workspaces travel with the template; the launchpad and the BPC registration of a web application do not.
+
+### `bw_add_bpf_activity`
+Add an activity — `name`, `instruction`, `position`, `driving_dimension` with `members` in internal format, `allow_reopen`, `require_review`, `open_criteria` — and create the workspace of its performer. The entries of a context bar cannot be built from nothing, so the workspace is built after an existing one: by default the workspace of an activity of the same template (one with the same driving dimension where there is one), or the one named with `pattern_template_id` and `pattern_activity`. Its context bar gets the identity dimensions plus the driving dimension, and it starts without actions. `open_criteria` is `A` (opens when all preceding activities are completed) or `M` (opens member by member, when the same member of the preceding activity is completed). `M` needs the driving dimension and the members of the preceding activity: where that does not hold, an explicit `M` is refused and the default falls back to `A`, which the answer names. Where no existing workspace has an entry for the driving dimension, the entry of the pattern's driving dimension is taken with the name exchanged, and the answer says so. The workspace is created first and the template saved after it; should the save fail, the answer names the workspace that is left without an activity.
+
+### `bw_update_bpf_activity`
+Change an activity, addressed by `activity` (name or ordinal): `new_name`, `instruction`, `driving_dimension` with `members`, `allow_reopen`, `require_review`, `open_criteria`. A new driving dimension is carried into the context bar of the activity's workspaces. `members` replaces a selection through a hierarchy or an attribute with the single values given, and the answer says so.
+
+### `bw_remove_bpf_activity`
+Remove an activity; the following ones move up. The service deletes its workspaces and their actions with it.
+
+### `bw_move_bpf_activity`
+Move an activity to `position` (1 = first).
+
+### `bw_add_bpf_action`
+Add an action to the workspace of an activity (`human_role`: the performer's by default). `action_type`:
+
+- `open_workbook` / `open_query` — `workbook` or `query`, `merge_variables` (default true) and `variables`. The tool reads the variables of the object itself and builds the assignment: an entry `{name, source: "context"}` fills a variable from the workspace context, `{name, values: [{internal, external?, display?, compoundings?}]}` gives it fixed values. An unknown variable name is refused. `source: "context"` is refused with an explanation when the reference characteristic of the variable is neither an identity dimension of the template nor the driving dimension of the activity, because the context carries nothing else. Every variable that gets neither is reported in the answer, mandatory ones marked.
+- `open_web_application` — `role` and `instance` (or `alias`) and `parameters`. The tool reads the registered entry and its parameters and builds the properties: `{name, source: "context"}` or `{name, member: {…}}` for a parameter that refers to an InfoObject, `{name, value}` for one that does not.
+- `open_url` — `properties`, the name/value pairs as they are stored; this type has no convenience parameters.
+
+`position` places the action (default: at the end). The layout of a variable group is taken from a workbook or query action already stored in the template; when there is none, the documented field names are used and the answer says so.
+
+### `bw_update_bpf_action`
+Change an action, addressed by `action` (name or ordinal): `new_name`, `description`, and the parameters of its type. A variable or parameter that is not named keeps its assignment. The type of an action cannot be changed.
+
+### `bw_remove_bpf_action`
+Remove an action from a workspace.
+
+### `bw_move_bpf_action`
+Move an action to `position` among the actions of its workspace.
+
+### `bw_get_bpf_monitor` _(Read only)_
+The process monitor of an environment: every process instance visible to the calling user, with template, version, status, context and owner.
+
+### `bw_list_bpf_instances` _(Read only)_
+The instances of a template, of all versions or of one `version`.
+
+### `bw_get_bpf_instance` _(Read only)_
+One instance: status (`IN` inactive, that is not started yet or suspended, `AC` active, `WF` waiting to be finalized, `FI` finalized, `SC` scheduled), context values, owner, template version, and its activity instances with ordinal, name, value of the driving dimension, status (`PE` pending, `OP` open, `SU` submitted to the reviewer, `CO` completed, `RO` reopened, `RJ` rejected, `DE` delayed because a preceding activity was reopened), performers, reviewers and id. An activity instance without a performer is named in a note: it is in nobody's to-do list and cannot be completed. So is a submitted one without a reviewer. There is one activity instance per activity and value of the driving dimension. An instance stays on the template version it was created with; when that is not the released one, the answer says so.
+
+### `bw_list_bpf_todo` _(Read only)_
+The to-do list of the calling user: the instances with something to do, or with `instance_id` the activities of that instance.
+
+### `bw_list_bpf_reopen_activities` _(Read only)_
+The activities of an instance that can be reopened.
+
+### `bw_create_bpf_instance`
+Create an instance of a template with `context` — one `{dimension, member}` per identity dimension, the member in internal format (the composed key for a compounded characteristic) — and `owners`. An instance is created on the released version of the template; `template_version` naming another one is refused. A missing context value, or one for a dimension that is not an identity dimension, is refused before anything is created. `performers`, `performer_teams`, `reviewers` and `reviewer_teams` are assigned to every activity instance right after creating, as the second step of the creation dialog of the web client does; without them the instance has no performers, unless the template supplies them. `start: true` starts the instance in the same call. When a step after the creation fails, the error names the instance that exists.
+
+### `bw_start_bpf_instance`, `bw_suspend_bpf_instance`, `bw_resume_bpf_instance`, `bw_reset_bpf_instance`, `bw_finalize_bpf_instance`, `bw_archive_bpf_instance`
+Change the state of an instance. The instance is read first, and a call the status does not allow is refused with the next step instead of being sent: start runs on an instance that was never started, resume on a suspended one that ran before, suspend on a running one, reset on a running one, finalize once all activities are completed (status `WF`), archive on any instance that is not active. Start and resume are kept apart on purpose: the service would accept start on a suspended instance and set its first activities back to open, completed ones included, and it would accept resume on an instance that never started and open nothing. After the call the status is read back, and a call the service accepted without changing the status is reported as an error. Archiving moves the instance to the archive and removes it from the runtime tables; the service has no way back.
+
+### `bw_delete_bpf_instance`
+Delete an instance. An instance is deleted while suspended: one that is active or waits to be finalized is refused unless `suspend_first: true` asks to suspend it in the same call. A finalized instance cannot be deleted, only archived.
+
+### `bw_change_bpf_instance_owner`
+Replace the owners of an instance with `owners`, users only: a team cannot own an instance.
+
+### `bw_set_bpf_activity_performers`
+Set the people of the activity instances of an instance: `performers` and `performer_teams` replace the performers, `reviewers` and `reviewer_teams` the reviewers. A role that is not passed keeps its people; the service itself replaces both roles at once, so the tool sends the ones in place along. Without further arguments every activity instance of the instance is changed; `activity` (name or ordinal) with `member`, or `activity_instance_id`, limits the change to one. A change that would leave an activity without a performer, or an activity that requires a review without a reviewer, is refused before anything is sent. The instance is read back afterwards.
+
+### `bw_complete_bpf_activity`, `bw_reopen_bpf_activity`, `bw_approve_bpf_activity`, `bw_reject_bpf_activity`
+Act on one activity instance, addressed by `activity_instance_id`, or by `instance_id` with `activity` (name or ordinal) and `member`, the value of the driving dimension. With `instance_id` the new status is read back and checked: the service answers without an error when it did nothing, so a status that did not change is reported as an error, and without `instance_id` the answer says that the change is not confirmed. Completing an activity that requires a review submits it to the reviewer (status `SU`), and the answer says so. BPC checks the role of the calling user: completing needs the performer, approving and rejecting the reviewer, reopening the performer or an owner of the instance, and only a completed activity that allows it can be reopened.
 
 ---
 
