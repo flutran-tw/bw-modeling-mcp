@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.3.0~franzz1] - 2026-12-09
+
+- Merge upstream v2.3.0 into bw-migration (query conditions, reusable filters/structures/key figures, key figure folders, `bw_copy_query_component`, `bw_generate_query`, runtime properties, key figure type change, `fast-xml-parser` 4.x to 5.12.1).
+- Conflict in `src/tools/query.ts` (`parseQueryDocument`, `XMLParser` options): kept our `processEntities: QUERY_ENTITIES` and added upstream's `tagValueProcessor` (keeps `Qry:value` as text, e.g. period `01.2020`). Both options apply.
+- No fork-side adaptation needed. Our 3.x additions (UPDR/ISTS/ISFS/ISTD, flutran-tw references, standard certs) and the AMDP read are untouched. `npm install && npm run build` pass.
+
 ## [2.2.0~franzz1] - 2026-12-08
 
 - Merge upstream v2.2.0 into bw-migration (BPC Business Process Flow tools, `bw_check_query_component`, namespace fixes, `BW_OAUTH_SIGNING_SECRET`, SECURITY.md).
