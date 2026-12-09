@@ -1,4 +1,8 @@
 import { XMLParser } from 'fast-xml-parser';
+
+// A large query (formulas, selections) holds thousands of &quot; / &lt; / &amp;: the default limit of
+// 1000 entity expansions made reading it fail with "Entity expansion limit exceeded".
+const QUERY_ENTITIES = { maxTotalExpansions: 1_000_000, maxExpandedLength: 100_000_000 };
 import { resolveLogonUser } from './logon_user.js';
 import {
   BwClient,
@@ -869,6 +873,7 @@ export function parseQueryDocument(
   const parser = new XMLParser({
     ignoreAttributes: false,
     attributeNamePrefix: '@_',
+    processEntities: QUERY_ENTITIES,
     isArray: (tagName) =>
       [
         'Qry:subComponents',
@@ -1035,6 +1040,7 @@ export function parseQueryDocument(
     ignoreAttributes: false,
     attributeNamePrefix: '@_',
     parseTagValue: false,
+    processEntities: QUERY_ENTITIES,
     isArray: (tagName) => ['Qry:free', 'Qry:rows', 'Qry:columns'].includes(tagName),
   }).parse(xmlBody)['Qry:queryResource']?.['Qry:mainComponent'] ?? {};
   const withHierarchy = (axis: string) => (dim: Record<string, unknown>, i: number) => {

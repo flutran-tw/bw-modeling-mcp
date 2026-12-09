@@ -29,6 +29,7 @@ export async function readQueryMasterDataUsage(client: BwClient, query: string):
     ignoreAttributes: false,
     attributeNamePrefix: '@_',
     parseTagValue: false,
+    processEntities: { maxTotalExpansions: 1_000_000, maxExpandedLength: 100_000_000 }, // a large query exceeds the default 1000 expansions
     isArray: (tag) => ['Qry:free', 'Qry:rows', 'Qry:columns'].includes(tag),
   }).parse(body)['Qry:queryResource']?.['Qry:mainComponent'] as Node | undefined ?? {};
 
