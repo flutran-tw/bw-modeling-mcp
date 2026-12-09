@@ -265,6 +265,10 @@ src/
     ├── composite_provider_temporal.ts # update_temporal_join — the temporal join section, written
     │                     # anew from the choices per input
     ├── composite_provider_update.ts # bw_update_composite_provider — add_field, remove_field
+    ├── component_copy.ts # bw_copy_query_component — a reusable component under a new name;
+    │                     # bw_generate_query — regenerate the runtime object (comp/generate)
+    ├── component_folders.ts # bw_get_key_figure_folders, bw_update_key_figure_folders — the
+    │                     # folder tree of the reusable key figures of a provider (comp/tree)
     ├── cp_components.ts  # bw_get_ckf, bw_get_rkf, bw_get_structure, bw_get_variable
     ├── cto.ts            # bw_change_package — package reassignment via /sap/bw/modeling/cto/write;
     │                     # bw_list_changeable_transports — transport state via cto/check
@@ -351,6 +355,8 @@ src/
     │                     # bw_create_query — create empty or as a full copy (copy_from)
     ├── query_update.ts   # bw_update_query_layout, bw_update_query_filter,
     │                     # bw_update_query_key_figures, bw_update_query_settings
+    ├── query_reusable_filter.ts # the reusable filter a query uses: the filter as an element inside
+    │                     # the query's own filter, and the links from the query's selections to it
     ├── query_check.ts    # bw_check_query_component — consistency check of a query or reusable
     │                     # component, and the note about linked copies after a change
     ├── query_characteristic.ts # bw_update_query_characteristic — per-characteristic display and
@@ -358,6 +364,11 @@ src/
     ├── query_cells.ts    # bw_update_query_cells — reference, formula and help cells of a query
     │                     # with two structures (Qry:gridCells / Qry:helpCells)
     ├── query_exceptions.ts # bw_update_query_exceptions — exceptions (Qry:exceptions) of a query
+    ├── query_conditions.ts # bw_update_query_conditions — conditions (Qry:conditions) of a query
+    ├── query_cleanup.ts  # embedded components nothing refers to any more, dropped on every save
+    ├── query_priorities.ts # Qry:priorities — which setting applies where two structures meet
+    ├── query_runtime.ts  # runtime properties of a query, checked against rules/qprops
+    ├── query_conversion.ts # currency translation and unit conversion of structure members, checked against the provider's conversion types
     ├── reporting.ts      # bw_query_data, bw_get_filter_values — BICS reporting endpoint (/sap/bw/modeling/comp/reporting)
     ├── query_statistics.ts # bw_query_statistics and bw_query_data with_statistics — RSDDSTAT* through
     │                     # ADT DataPreview; every statement fixed, escaped and within 255 characters

@@ -49,11 +49,13 @@ import {
 } from './tools/hierarchy.js';
 import { bwGetQuery, bwCreateQuery } from './tools/query.js';
 import { bwCheckQueryComponent } from './tools/query_check.js';
-import { bwCreateVariable, CreateVariableArgs, type FormulaDimension } from './tools/variable.js';
+import { bwCreateVariable, CreateVariableArgs, type FormulaDimension, type VariableDefaultValue, type VariableDefaultNode } from './tools/variable.js';
 import { bwUpdateQueryLayout, bwUpdateQueryFilter, bwUpdateQueryKeyFigures, bwUpdateQuerySettings, EXCEPTION_AGGREGATION_TYPES, LayoutOperation, FilterOperation, KeyFigureOperation, UpdateQuerySettingsArgs } from './tools/query_update.js';
 import { bwUpdateQueryCharacteristic, UpdateQueryCharacteristicArgs } from './tools/query_characteristic.js';
 import { bwUpdateQueryCells, UpdateQueryCellsArgs } from './tools/query_cells.js';
+import { bwCopyQueryComponent, bwGenerateQuery, CopyComponentArgs, GenerateQueryArgs } from './tools/component_copy.js';
 import { bwUpdateQueryExceptions, UpdateQueryExceptionsArgs } from './tools/query_exceptions.js';
+import { bwUpdateQueryConditions, UpdateQueryConditionsArgs } from './tools/query_conditions.js';
 import {
   bwGetCompositeProvider,
   bwCreateCompositeProvider,
@@ -92,6 +94,7 @@ import { bwListAfoWorkbooks, bwGetAfoWorkbook } from './tools/afo_workbooks.js';
 import { bwSaveAfoWorkbook } from './tools/afo_workbook_save.js';
 import { bwQueryData, bwGetFilterValues, InfoObjectState, VariableInput, DrillOperation } from './tools/reporting.js';
 import { bwGetRoles, bwGetQueryRoles, bwSetQueryRoles, bwGetRoleQueries } from './tools/roles.js';
+import { bwGetKeyFigureFolders, bwUpdateKeyFigureFolders, type UpdateKeyFigureFoldersArgs } from './tools/component_folders.js';
 import { bwGetProcessChain } from './tools/processchain.js';
 import { bwGetProcessVariant } from './tools/processvariant.js';
 import {
@@ -267,6 +270,263 @@ const DTP_FILTER_SCHEMA_PROPS = {
 } as const;
 
 /** Properties of an exception aggregation, shared by the CKF and the query member tools. */
+/** Properties, restrictions and folder of a reusable restricted or calculated key figure. */
+const MEASURE_PROPERTIES = {
+  type: 'object',
+  description:
+    'Display and planning properties of the key figure itself, which every query and structure showing it ' +
+    'starts from. Only the fields given are changed.',
+  properties: {
+    decimals: { type: 'integer', minimum: 0, maximum: 9, description: 'Number of decimal places (0-9).' },
+    scaling: { description: 'Scaling as a power of ten, 0-9 (3 = thousands), or false to restore the default.' },
+    sign_inversion: { type: 'boolean', description: 'Invert the +/- sign.' },
+    hidden: { description: 'Visibility: "hide", "showAlways", "showNever", or false to restore the default.' },
+    constant_selection: { type: 'boolean', description: 'Constant selection on the key figure as a whole.' },
+    calculation: {
+      description:
+        'Local calculation, or false to restore the default: result_as, single_values_as, apply_to_result, ' +
+        'cumulation, aggr_direction, with the values of bw_update_query_key_figures.',
+      properties: {
+        result_as: { type: 'string' },
+        single_values_as: { type: 'string' },
+        apply_to_result: { type: 'boolean' },
+        cumulation: { type: 'boolean' },
+        aggr_direction: { type: 'string', enum: ['blank', 'alongRows', 'alongColumns'] },
+      },
+    },
+    emphasize: { type: 'boolean', description: 'Highlight the values of the key figure.' },
+    input_mode: { description: 'Input readiness in a planning query: "inputReady", "not", or false for the default.' },
+    disaggregation: {
+      description: 'How an entered value is distributed: "copy", "no", "absolute", "delta", or false for the default.',
+    },
+    currency_conversion: {
+      description:
+        'Currency translation, or false to remove it. type names a currency translation type usable on the ' +
+        'InfoProvider; a type that leaves the target open needs target (a currency key) or target_variable ' +
+        '(a variable on 0CURRENCY).',
+      properties: { type: { type: 'string' }, target: { type: 'string' }, target_variable: { type: 'string' } },
+    },
+    unit_conversion: {
+      description:
+        'Unit conversion, or false to remove it. type names a unit conversion type usable on the InfoProvider; ' +
+        'a type that leaves the target open needs target (a unit key) or target_variable (a variable on 0UNIT).',
+      properties: { type: { type: 'string' }, target: { type: 'string' }, target_variable: { type: 'string' } },
+    },
+  },
+} as const;
+
+const RKF_RESTRICTION_ITEM = {
+  type: 'object',
+  description:
+    'One characteristic, in one of two forms. With "characteristic": fixed values under one operator, each ' +
+    'checked against the InfoProvider before anything is written. With "infoobject": the form a structure ' +
+    'member takes, which also holds variables, hierarchy nodes and an operator per value; of these only ' +
+    'hierarchy nodes are checked beforehand.',
+  properties: {
+    characteristic: { type: 'string', description: 'Characteristic to restrict (e.g. "IOBJ_NAME"), with operator, values (low / high) and exclude.' },
+    operator: {
+      type: 'string',
+      enum: ['Equal', 'Between', 'LessThan', 'GreaterThan', 'LessEqual', 'GreaterEqual', 'Contains'],
+      description: 'With characteristic: comparison operator for all values (default "Equal").',
+    },
+    exclude: { type: 'boolean', description: 'With characteristic: exclude the listed values instead of including them.' },
+    infoobject: { type: 'string', description: 'Characteristic to restrict (e.g. "IOBJ_NAME"), with values (value / high / operator / exclude) and variables.' },
+    values: {
+      type: 'array',
+      description:
+        'With characteristic: { "low": "...", "high": "..." }, high only for "Between". With infoobject: ' +
+        '{ "value": "...", "high": "...", "operator": "...", "exclude": true }, and an interval can take its ' +
+        'bounds from variables (variable, offset, high_variable, high_offset).',
+      items: {
+        type: 'object',
+        properties: {
+          low: { type: 'string', description: 'Value, or lower bound of a range (with characteristic).' },
+          value: { type: 'string', description: 'Value, or lower bound of an interval (with infoobject).' },
+          high: { type: 'string', description: 'Upper bound.' },
+          operator: {
+            type: 'string',
+            enum: ['Equal', 'GreaterEqual', 'GreaterThan', 'LessEqual', 'LessThan', 'ContainsPattern'],
+            description: 'With infoobject: comparison for a single value (default Equal).',
+          },
+          exclude: { type: 'boolean', description: 'With infoobject: exclude this value.' },
+          variable: { type: 'string', description: 'With infoobject: variable supplying the lower bound of an interval.' },
+          offset: { type: 'integer', description: 'Offset added to variable.' },
+          high_variable: { type: 'string', description: 'With infoobject: variable supplying the upper bound.' },
+          high_offset: { type: 'integer', description: 'Offset added to high_variable.' },
+          node_type: {
+            type: 'string',
+            enum: ['text', 'value'],
+            description:
+              'With hierarchy: which node is meant when the hierarchy holds a text node and a characteristic value of the same name.',
+          },
+        },
+      },
+    },
+    hierarchy: {
+      type: 'string',
+      description:
+        'With infoobject: hierarchy of the characteristic (e.g. "HIERARCHY_NAME"). Each value is then a node of ' +
+        'that hierarchy and restricts to the node and everything below it; intervals and exclusions are not ' +
+        'available for nodes. Also the hierarchy node_variable selects nodes of.',
+    },
+    node_variable: {
+      type: 'string',
+      description:
+        'With infoobject: hierarchy node variable on this characteristic (e.g. "VAR_NAME"); requires hierarchy.',
+    },
+    variables: {
+      type: 'array',
+      description:
+        'With infoobject: variables restricting the characteristic, alone or next to values. They are embedded ' +
+        'in the key figure on save.',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Technical name of the variable (e.g. "VAR_NAME").' },
+          operator: {
+            type: 'string',
+            enum: ['Equal', 'GreaterEqual', 'GreaterThan', 'LessEqual', 'LessThan'],
+            description: 'Comparison with the variable value (default Equal).',
+          },
+          offset: { type: 'integer', description: 'Offset added to the variable value (e.g. -1).' },
+          exclude: { type: 'boolean', description: 'Exclude the variable value. Only with the operator Equal.' },
+        },
+        required: ['name'],
+      },
+    },
+    constant_selection: {
+      type: 'boolean',
+      description:
+        'Constant selection on this characteristic: the restriction stays as it is when the query is filtered ' +
+        'or drilled down by the characteristic.',
+    },
+  },
+} as const;
+
+const MEASURE_FOLDER_DESCRIPTION =
+  'Name of the folder the key figure is filed under in the list of reusable key figures of its InfoProvider. ' +
+  'The folder must exist for this kind of key figure; bw_get_key_figure_folders lists the folders, ' +
+  'bw_update_key_figure_folders creates them.';
+
+/** One characteristic restriction of a structure member, in a query or in a reusable structure. */
+const MEMBER_RESTRICTION_ITEM = {
+  type: 'object',
+  properties: {
+    infoobject: {
+      type: 'string',
+      description: 'Characteristic technical name to restrict (e.g. "IOBJ_NAME").',
+    },
+    hierarchy: {
+      type: 'string',
+      description:
+        'Hierarchy of the characteristic (e.g. "HIERARCHY_NAME"). When set, each value is a ' +
+        'node of that hierarchy, restricting to the node and everything below it: a text node ' +
+        'by its name, or a characteristic value in the tree by its external or internal key. ' +
+        'Intervals and exclusions are not available for nodes. Version and key date stay blank. ' +
+        'Also the hierarchy node_variable selects nodes of.',
+    },
+    node_variable: {
+      type: 'string',
+      description:
+        'Hierarchy node variable (type HierarchyNodes) on this characteristic (e.g. "VAR_NAME"); ' +
+        'requires hierarchy. It is embedded in the query on save.',
+    },
+    constant_selection: {
+      type: 'boolean',
+      description:
+        'Constant selection on this characteristic only: the restriction on it ignores the filter and the ' +
+        'drill-down, while the other characteristics of the member follow them.',
+    },
+    variables: {
+      type: 'array',
+      description:
+        'Variables restricting the characteristic, alone or next to values (e.g. the month ' +
+        'before the one entered: offset -1). They are embedded in the query on save. Not for ' +
+        'hierarchy node variables.',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Technical name of the variable (e.g. "VAR_NAME").' },
+          operator: {
+            type: 'string',
+            enum: ['Equal', 'GreaterEqual', 'GreaterThan', 'LessEqual', 'LessThan'],
+            description: 'Comparison with the variable value (default Equal).',
+          },
+          offset: { type: 'integer', description: 'Offset added to the variable value (e.g. -1).' },
+          exclude: { type: 'boolean', description: 'If true, the variable value is excluded. Only with the operator Equal.' },
+        },
+        required: ['name'],
+      },
+    },
+    values: {
+      type: 'array',
+      description:
+        'Restriction values (single values with an operator, intervals via "high", exclusions ' +
+        'via "exclude"), or node names when hierarchy is set. An interval can take its bounds ' +
+        'from variables ("variable", "high_variable") with an offset.',
+      items: {
+        type: 'object',
+        properties: {
+          value: {
+            type: 'string',
+            description:
+              'External (display) value (lower bound of an interval). Omitted when "variable" ' +
+              'supplies the lower bound.',
+          },
+          operator: {
+            type: 'string',
+            enum: ['Equal', 'GreaterEqual', 'GreaterThan', 'LessEqual', 'LessThan', 'ContainsPattern'],
+            description: 'Comparison for a single value (default Equal). Not on an interval or a node.',
+          },
+          variable: {
+            type: 'string',
+            description: 'Variable supplying the lower bound of an interval instead of "value" (e.g. "VAR_NAME").',
+          },
+          offset: { type: 'integer', description: 'Offset added to "variable" (e.g. -11).' },
+          high_variable: {
+            type: 'string',
+            description: 'Variable supplying the upper bound of an interval instead of "high".',
+          },
+          high_offset: { type: 'integer', description: 'Offset added to "high_variable".' },
+          internal_value: {
+            type: 'string',
+            description: 'Internal value for "value". Defaults to value if omitted.',
+          },
+          node_type: {
+            type: 'string',
+            enum: ['text', 'value'],
+            description:
+              'Only with hierarchy: which node is meant when the hierarchy holds a text node and a ' +
+              'characteristic value of the same name — "text" for the text node, "value" for the ' +
+              'characteristic value in the tree. Without it such a name is refused with both listed.',
+          },
+          description: {
+            type: 'string',
+            description: 'Optional description for "value".',
+          },
+          high: {
+            type: 'string',
+            description: 'Upper bound (external value) of an interval. When set, the restriction becomes "Between".',
+          },
+          high_internal_value: {
+            type: 'string',
+            description: 'Internal value for "high". Defaults to high if omitted.',
+          },
+          high_description: {
+            type: 'string',
+            description: 'Optional description for "high".',
+          },
+          exclude: {
+            type: 'boolean',
+            description: 'If true, this restriction is an exclusion ("not equal").',
+          },
+        },
+      },
+    },
+  },
+  required: ['infoobject'],
+};
+
 const EXCEPTION_AGGREGATION_PROPS = {
   type: {
     type: 'string',
@@ -1204,7 +1464,7 @@ const TOOL_DEFINITIONS = [
       name: 'bw_update_infoobject',
       description:
         'Update an InfoObject. Characteristic: description, data type, length, conversion routine, compounding, the lower case, high cardinality, authorization and attribute-only switches, display and filter value settings, master data, text and hierarchy properties, the attribute list and the XXL attributes. ' +
-        'Key Figure: aggregation, exception aggregation with its reference characteristic, data type, high precision, decimal places and scaling, unit or currency. Only what is passed changes; a value that does not apply to the InfoObject is refused before anything is written. ' +
+        'Key Figure: key figure type (e.g. number to amount), aggregation, exception aggregation with its reference characteristic, data type, high precision, decimal places and scaling, unit or currency. Only what is passed changes; a value that does not apply to the InfoObject is refused before anything is written. ' +
         'Supplying attributes replaces all existing ones (pass an empty array to remove all); omitting them leaves the list untouched. ' +
         'An attribute can be any characteristic, time characteristic, unit or key figure; the compounding parents of an attribute and the unit InfoObject of a key figure attribute come along and are reported. ' +
         'Also supports Key Figure (KYF) updates: set fixed_unit or fixed_currency, or unit_currency_infoobject to take the unit/currency from a unit characteristic. ' +
@@ -1235,11 +1495,11 @@ const TOOL_DEFINITIONS = [
           },
           fixed_unit: {
             type: 'string',
-            description: 'Key figure: Fixed unit of measure (e.g. "KWH", "M3"). Sets fixedUnit on a QUAN key figure.',
+            description: 'Key figure: Fixed unit of measure (e.g. "KWH", "M3"). Quantity key figures only; with key_figure_type "quantity" for any other key figure.',
           },
           fixed_currency: {
             type: 'string',
-            description: 'Key figure: Fixed currency (e.g. "EUR"). Sets fixedCurrency on a CURR key figure.',
+            description: 'Key figure: Fixed currency (e.g. "EUR"). Amount key figures only; with key_figure_type "amount" for any other key figure.',
           },
           unit_currency_infoobject: {
             type: 'string',
@@ -1276,6 +1536,15 @@ const TOOL_DEFINITIONS = [
           data_type: {
             type: 'string',
             description: 'Data type. CHA: CHAR, NUMC, DATS, TIMS and the other characteristic types. KYF: one of the two types of its key figure type (amount CURR/FLTP, quantity QUAN/FLTP, number DEC/FLTP, integer INT4/INT8, date DEC/DATS, time DEC/TIMS). Whether existing data allows the change is decided by the activation.',
+          },
+          key_figure_type: {
+            type: 'string',
+            enum: ['amount', 'quantity', 'number', 'integer', 'date', 'time'],
+            description:
+              'Key figure: Changes the key figure type. The data type follows (amount CURR, quantity QUAN, number DEC, integer INT4, date DATS, time TIMS) unless data_type is passed; FLTP stays FLTP where the new type has it. ' +
+              'A fixed currency or unit is dropped, as is the unit characteristic when the new type is neither amount nor quantity. ' +
+              'Changing to amount needs fixed_currency or unit_currency_infoobject in the same call, to quantity fixed_unit or unit_currency_infoobject; date and time need aggregation MIN or MAX. ' +
+              'Whether existing data allows the change is decided by the activation.',
           },
           length: { type: 'number', description: 'Characteristic: Length, 1 to 250. The output length follows a longer length.' },
           output_length: { type: 'number', description: 'Characteristic: Output length, 0 to 250. BW derives it for some data types; the answer says when it kept another value.' },
@@ -1922,6 +2191,7 @@ const TOOL_DEFINITIONS = [
         'Sequence: lock (with /m) → DELETE → unlock. No activation needed — deletion is immediate. ' +
         'Queries (object_type "query", alias "elem") use a dedicated delete sequence; deleting a query ' +
         'does NOT delete the reusable components (variables, CKFs, RKFs) it references — only the query itself. ' +
+        'A variable is deleted with object_type "variable"; a variable named under "query" or "elem" is recognised and deleted the same way. ' +
         'Planning sequences ("plsq"), planning filters ("filter") and conversion types ("ctrt", "uomt") are ' +
         'deleted on their active path; a filter still used by a sequence is refused with the sequence named. ' +
         'Dependency note: delete aDSOs before their InfoObjects, not the other way around.',
@@ -1930,7 +2200,7 @@ const TOOL_DEFINITIONS = [
         properties: {
           object_type: {
             type: 'string',
-            description: 'BW object type: adso, iobj, trfn, dtpa, query (alias elem), etc.',
+            description: 'BW object type: adso, iobj, trfn, dtpa, query (alias elem), variable, etc.',
           },
           object_name: {
             type: 'string',
@@ -3117,7 +3387,7 @@ const TOOL_DEFINITIONS = [
           },
           iobj_name: {
             type: 'string',
-            description: 'Technical name of the InfoObject (characteristic) this variable is based on (e.g. "CHARACTERISTIC"). Must exist in the system. Required for a characteristic variable and for a text variable by replacement path (the characteristic whose value it shows); leave it out for a formula variable and for a text variable filled by CustomerExit or UserEntry.',
+            description: 'Technical name of the InfoObject (characteristic) this variable is based on (e.g. "CHARACTERISTIC"). Must exist in the system. Required for a characteristic variable and for a text or formula variable by replacement path (the characteristic whose value it shows or computes with); leave it out for a formula or text variable filled by CustomerExit or UserEntry.',
           },
           description: {
             type: 'string',
@@ -3143,7 +3413,7 @@ const TOOL_DEFINITIONS = [
           processing_type: {
             type: 'string',
             enum: ['UserEntry', 'CustomerExit', 'Authorization', 'ReplacementPath'],
-            description: 'How the variable is filled: UserEntry (manual entry by the user, the default), CustomerExit (filled by the exit), Authorization, or ReplacementPath. Replacement path is limited to the current-member variant, which needs no donor object; replacement from a query result is not supported.',
+            description: 'How the variable is filled: UserEntry (manual entry by the user, the default), CustomerExit (filled by the exit), Authorization, or ReplacementPath. A characteristic value variable by replacement path either takes the value of another variable (replacement_variable) or, without one, is the current-member variant. A formula variable by replacement path reads its number from the characteristic in iobj_name: its key, or the attribute named in replacement_attribute. Replacement from a query result is not supported.',
           },
           variable_type: {
             type: 'string',
@@ -3153,29 +3423,73 @@ const TOOL_DEFINITIONS = [
           replacement_type: {
             type: 'string',
             enum: ['Key', 'ExternalCharacteristic', 'Name'],
-            description: 'Text variables by replacement path only: what the text shows of the characteristic value — the key (default), the external key, or its text (Name).',
+            description: 'Text variables by replacement path, and characteristic value variables replaced from a variable: what is taken of the characteristic value — the key (default), the external key, or its text (Name).',
           },
           replacement_interval: {
             type: 'string',
             enum: ['FromValue', 'ToValue', 'Difference'],
-            description: 'Text variables by replacement path only: for a range, the lower bound (default), the upper bound, or the difference.',
+            description: 'Variables by replacement path: for a range, the lower bound (default), the upper bound, or the difference.',
           },
           offset_start: {
             type: 'number',
-            description: 'Text variables by replacement path only: first character of the value shown, counted from 0 (default 0).',
+            description: 'Variables by replacement path: first character of the value taken, counted from 0 (default 0).',
           },
           offset_length: {
             type: 'number',
-            description: 'Text variables by replacement path only: number of characters shown; 0 (default) shows the rest.',
+            description: 'Variables by replacement path: number of characters taken; 0 (default) takes the rest.',
           },
           replacement_variable: {
             type: 'string',
-            description: 'Text variables by replacement path only: a characteristic value variable on the same characteristic (iobj_name) to read the value from, instead of the characteristic itself (e.g. "VAR_NAME").',
+            description: 'The characteristic value variable to read the value from (e.g. "VAR_NAME"). On a text variable by replacement path it must sit on the same characteristic (iobj_name) and replaces the characteristic as the source. On a characteristic value variable with processing_type ReplacementPath it can sit on any characteristic; the new variable then represents a single value and is not ready for input.',
+          },
+          replacement_attribute: {
+            type: 'string',
+            description: 'Formula variables by replacement path only: the attribute of the characteristic in iobj_name the number is read from (e.g. "ATTRIBUTE_NAME"). Left out, the key of the characteristic is read.',
           },
           dimension: {
             type: 'string',
             enum: ['Number', 'Amount', 'Quantity', 'Price', 'Quota', 'Date', 'Time'],
             description: 'Formula variables only: what the number stands for. Defaults to Number.',
+          },
+          default_hierarchy: {
+            type: 'string',
+            description:
+              'Hierarchy variables only (variable_type "Hierarchy"): the hierarchy proposed on the variable screen. ' +
+              'It must be a hierarchy of the characteristic.',
+          },
+          default_node: {
+            type: 'object',
+            description:
+              'Hierarchy node variables only (variable_type "HierarchyNodes"): the node proposed on the variable screen. ' +
+              'Hierarchy and node are checked against the characteristic before anything is written.',
+              properties: {
+                hierarchy: { type: 'string', description: 'Hierarchy of the characteristic the node belongs to (e.g. "HIERARCHY_NAME").' },
+                node: { type: 'string', description: 'Name of the node: a text node or a characteristic value of the hierarchy.' },
+                node_type: { type: 'string', enum: ['text', 'value'], description: 'Says which node is meant where a text node and a characteristic value share the name.' },
+              },
+              required: ['hierarchy', 'node'],
+          },
+          default_values: {
+            type: 'array',
+            description:
+              'Characteristic value variables only: the values proposed on the variable screen. What fits follows ' +
+              'represents: one value (SingleValue), one interval (Interval), several values (SeveralSingleValues), ' +
+              'or any mix of values, comparisons, intervals and exclusions (SelectionOption). The stored values are ' +
+              'read back and reported where they differ from the ones passed.',
+            items: {
+              type: 'object',
+              properties: {
+                value: { type: 'string', description: 'The value as the characteristic displays it (a calendar month as "01.2024"); the lower bound of an interval.' },
+                high: { type: 'string', description: 'Upper bound; makes the entry an interval.' },
+                operator: {
+                  type: 'string',
+                  enum: ['Equal', 'GreaterEqual', 'GreaterThan', 'LessEqual', 'LessThan'],
+                  description: 'Selection option only: comparison for a single value (default Equal).',
+                },
+                exclude: { type: 'boolean', description: 'Selection option only: exclude the value or interval.' },
+              },
+              required: ['value'],
+            },
           },
           default_value: {
             type: 'number',
@@ -3272,6 +3586,41 @@ const TOOL_DEFINITIONS = [
             enum: ['UserEntry', 'CustomerExit', 'Authorization', 'ReplacementPath'],
             description: 'How the variable is filled. ReplacementPath is limited to the current-member variant, the same one bw_create_variable writes. A formula variable takes UserEntry or CustomerExit only.',
           },
+          default_hierarchy: {
+            type: ['string', 'null'],
+            description: 'Hierarchy variables only: the hierarchy proposed on the variable screen; null removes it.',
+          },
+          default_node: {
+            type: ['object', 'null'],
+            description: 'Hierarchy node variables only: the node proposed on the variable screen; null removes it.',
+              properties: {
+                hierarchy: { type: 'string', description: 'Hierarchy of the characteristic the node belongs to (e.g. "HIERARCHY_NAME").' },
+                node: { type: 'string', description: 'Name of the node: a text node or a characteristic value of the hierarchy.' },
+                node_type: { type: 'string', enum: ['text', 'value'], description: 'Says which node is meant where a text node and a characteristic value share the name.' },
+              },
+              required: ['hierarchy', 'node'],
+          },
+          default_values: {
+            type: ['array', 'null'],
+            description:
+              'Characteristic value variables only: the values proposed on the variable screen, replacing the ' +
+              'current ones; null or [] removes them. What fits follows represents, as in bw_create_variable. ' +
+              'A change of represents is refused while the current default values do not fit the new one.',
+            items: {
+              type: 'object',
+              properties: {
+                value: { type: 'string', description: 'The value as the characteristic displays it (a calendar month as "01.2024"); the lower bound of an interval.' },
+                high: { type: 'string', description: 'Upper bound; makes the entry an interval.' },
+                operator: {
+                  type: 'string',
+                  enum: ['Equal', 'GreaterEqual', 'GreaterThan', 'LessEqual', 'LessThan'],
+                  description: 'Selection option only: comparison for a single value (default Equal).',
+                },
+                exclude: { type: 'boolean', description: 'Selection option only: exclude the value or interval.' },
+              },
+              required: ['value'],
+            },
+          },
           default_value: {
             type: ['number', 'null'],
             description: 'Formula variables only: new default value, or null to remove it. A fractional value needs the logon user\'s decimal notation, as in bw_create_variable.',
@@ -3293,8 +3642,10 @@ const TOOL_DEFINITIONS = [
       name: 'bw_update_query_layout',
       description:
         'Modify an existing BW Query layout: add or remove characteristics in the rows, columns, or ' +
-        'free-characteristics area, and add or remove references to reusable structures (a structure is a ' +
-        'layout container). All operations are applied in a single save. ' +
+        'free-characteristics area, place them at a position, move a characteristic or a structure within ' +
+        'an area or to another one without losing its properties, and add or remove references to reusable ' +
+        'structures (a structure is a layout container), turn a referenced structure into one of the query, and ' +
+        'replace a structure of the query with a reusable one. All operations are applied in a single save. ' +
         'All names must be technical names (e.g. "IOBJ_NAME", "STRUCTURE_NAME", "QUERY_NAME").',
       inputSchema: {
         type: 'object',
@@ -3315,28 +3666,55 @@ const TOOL_DEFINITIONS = [
               properties: {
                 action: {
                   type: 'string',
-                  enum: ['add', 'remove', 'add_structure', 'remove_structure'],
+                  enum: ['add', 'remove', 'move', 'add_structure', 'remove_structure', 'dereference_structure', 'replace_structure'],
                   description:
                     'add / remove: add a characteristic to a container or remove it from the layout. ' +
+                    'move: move a characteristic (infoobject) or a structure of the query (structure) to ' +
+                    'another place — within its area with position / before / after, or to another area ' +
+                    'with target; its properties, filter and display attributes stay. ' +
                     'add_structure: add a reference to a reusable structure into rows or columns. ' +
-                    'remove_structure: remove a referenced reusable structure.',
+                    'remove_structure: remove a referenced reusable structure. ' +
+                    'dereference_structure: turn the referenced reusable structure (structure_name) into a structure ' +
+                    'of the query itself, which later changes to the reusable one no longer reach. ' +
+                    'replace_structure: put the reusable structure structure_name in the place of a structure of the ' +
+                    'query (structure). Members are paired by position, or by what they show and their text; formulas, ' +
+                    'cells, exceptions and conditions then point at the counterpart. Refused when the query uses a ' +
+                    'member that has none. To save a structure of the query as a new reusable one, use ' +
+                    'bw_create_structure with from_query.',
                 },
                 target: {
                   type: 'string',
                   enum: ['rows', 'columns', 'free'],
                   description:
                     'Target container. Required for "add" (rows, columns, or free) and "add_structure" ' +
-                    '(rows or columns).',
+                    '(rows or columns); for "move" the area to move to (default: the area the element is in).',
+                },
+                structure: {
+                  type: 'string',
+                  enum: ['key_figures', 'characteristics'],
+                  description: '"move": move the key figure structure or the characteristic structure instead of a characteristic. "replace_structure": the structure of the query that is replaced.',
+                },
+                position: {
+                  type: 'number',
+                  description: '"add" / "move": 1-based place in the target area, counting characteristics and structures; past the end appends. Default: at the end.',
+                },
+                before: {
+                  type: 'string',
+                  description: '"add" / "move": place the element before this characteristic of the target area (e.g. "IOBJ_NAME"), or before "key_figures" / "characteristics" for a structure.',
+                },
+                after: {
+                  type: 'string',
+                  description: '"add" / "move": as before, but after that element.',
                 },
                 infoobject: {
                   type: 'string',
-                  description: 'Technical name of the characteristic (required for "add" / "remove", e.g. "IOBJ_NAME").',
+                  description: 'Technical name of the characteristic (required for "add" / "remove", for "move" unless structure is given; e.g. "IOBJ_NAME").',
                 },
                 structure_name: {
                   type: 'string',
                   description:
-                    'Technical name of the reusable structure (required for "add_structure" / ' +
-                    '"remove_structure", e.g. "STRUCTURE_NAME").',
+                    'Technical name of the reusable structure (required for "add_structure", "remove_structure", ' +
+                    '"dereference_structure" and "replace_structure", e.g. "STRUCTURE_NAME").',
                 },
                 description: {
                   type: 'string',
@@ -3353,10 +3731,14 @@ const TOOL_DEFINITIONS = [
     {
       name: 'bw_update_query_filter',
       description:
-        'Modify an existing BW Query filter. Supported restrictions: fixed values — single values, ' +
-        'intervals (via "high"), and exclusions (via "exclude") — and reusable variable references ' +
-        '(via "set_variable"). All operations are applied in a single save. ' +
-        'Key figure members are not yet supported. ' +
+        'Modify the filter of an existing BW Query: the fixed filter and the default values of a ' +
+        'characteristic, and the key figure of a query without a key figure structure. A characteristic ' +
+        'is restricted by single values with a comparison operator, intervals (via "high"), exclusions ' +
+        '(via "exclude"), hierarchy nodes (via "hierarchy"), and variables — as the whole restriction, ' +
+        'with an offset, next to fixed values, or as the bounds of an interval. Each operation replaces ' +
+        'one list (usage) of one characteristic. A query can also use one reusable filter of its ' +
+        'InfoProvider (use_reusable_filter) next to restrictions of its own, and drop it again ' +
+        '(remove_reusable_filter). All operations are applied in a single save. ' +
         'All names must be technical names (e.g. "IOBJ_NAME", "QUERY_NAME", "VAR_NAME").',
       inputSchema: {
         type: 'object',
@@ -3377,11 +3759,46 @@ const TOOL_DEFINITIONS = [
               properties: {
                 action: {
                   type: 'string',
-                  enum: ['set_values', 'set_variable', 'remove'],
+                  enum: ['set_values', 'set_variable', 'set_key_figure', 'remove', 'use_reusable_filter', 'remove_reusable_filter', 'save_as_reusable_filter'],
                   description:
-                    'set_values: set the fixed restriction (single values, intervals, exclusions) for the ' +
-                    'characteristic, replacing any existing filter on it. set_variable: restrict the ' +
-                    'characteristic with a reusable variable (variable_name). remove: delete the filter entirely.',
+                    'set_values: set the restriction of the characteristic from values, variables and/or ' +
+                    'node_variable, replacing what the chosen list held for it. set_variable: restrict the ' +
+                    'characteristic with one reusable variable (variable_name). set_key_figure: restrict the ' +
+                    'whole query to one key figure (key_figure); only for a query without a key figure ' +
+                    'structure. remove: clear the chosen list for the characteristic, or with ' +
+                    'infoobject "1KYFNM" the key figure restriction. use_reusable_filter: make the query ' +
+                    'use the reusable filter filter_name, in place of one it uses already; the filter must ' +
+                    'be defined on the InfoProvider of the query, its variables come along, and the ' +
+                    'restrictions of the query itself stay. remove_reusable_filter: take the reusable ' +
+                    'filter out of the query. save_as_reusable_filter: create the reusable filter filter_name ' +
+                    '(with description) from the fixed filter of the query and make the query use it in place of ' +
+                    'those values; default values stay with the query. It stands alone in a call, and needs a ' +
+                    'query that restricts no key figure in its filter and uses no reusable filter yet.',
+                },
+                filter_name: {
+                  type: 'string',
+                  description:
+                    'Technical name of the reusable filter (required for "use_reusable_filter" and ' +
+                    '"save_as_reusable_filter", e.g. "FILTER_NAME"). Create one with bw_create_planning_filter, ' +
+                    'or from the filter of the query with "save_as_reusable_filter".',
+                },
+                package: {
+                  type: 'string',
+                  description: 'save_as_reusable_filter: package of the new filter (default "$TMP").',
+                },
+                keep_restrictions: {
+                  type: 'boolean',
+                  description:
+                    'remove_reusable_filter: true (default) keeps the restrictions of the reusable filter ' +
+                    'as restrictions of the query itself, as the modeling tools do; false drops them.',
+                },
+                usage: {
+                  type: 'string',
+                  enum: ['filter', 'default'],
+                  description:
+                    'Which list the operation works on. filter (default): the fixed filter, which the user ' +
+                    'cannot change at runtime. default: the default values, the initial filter state the ' +
+                    'user can change; the characteristic must be in the rows, columns or free characteristics.',
                 },
                 infoobject: {
                   type: 'string',
@@ -3389,19 +3806,98 @@ const TOOL_DEFINITIONS = [
                     'Technical name of the characteristic (e.g. "IOBJ_NAME"). Required for set_values and ' +
                     'remove; for set_variable it is derived from the variable definition and may be omitted.',
                 },
+                hierarchy: {
+                  type: 'string',
+                  description:
+                    'Technical name of a hierarchy of the characteristic (e.g. "HIER_NAME"). With it the ' +
+                    'values are nodes of that hierarchy, checked against it before the save, and the ' +
+                    'hierarchy is assigned to the characteristic if it has none. Required with node_variable.',
+                },
+                node_variable: {
+                  type: 'string',
+                  description: 'Technical name of a hierarchy node variable restricting the characteristic (set_values, needs hierarchy).',
+                },
+                variables: {
+                  type: 'array',
+                  description:
+                    'Variables restricting the characteristic (set_values), alone or next to values. Not for ' +
+                    'hierarchy node variables (node_variable).',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      name: { type: 'string', description: 'Technical name of the variable (e.g. "VAR_NAME").' },
+                      operator: {
+                        type: 'string',
+                        enum: ['Equal', 'GreaterEqual', 'GreaterThan', 'LessEqual', 'LessThan'],
+                        description: 'Comparison with the variable value (default Equal).',
+                      },
+                      offset: {
+                        type: 'integer',
+                        description: 'Offset added to the variable value (e.g. -1 for the previous period).',
+                      },
+                      exclude: {
+                        type: 'boolean',
+                        description: 'If true, the variable value is excluded. Only with the operator Equal.',
+                      },
+                    },
+                    required: ['name'],
+                  },
+                },
+                key_figure: {
+                  type: 'string',
+                  description: 'Technical name of the key figure (required for "set_key_figure", e.g. "KYF_NAME").',
+                },
+                description: {
+                  type: 'string',
+                  description: 'Description shown for key_figure; defaults to its technical name. For "save_as_reusable_filter" the description of the new filter (required).',
+                },
                 variable_name: {
                   type: 'string',
                   description: 'Technical name of the reusable variable (required for "set_variable", e.g. "VAR_NAME").',
                 },
                 values: {
                   type: 'array',
-                  description: 'Filter values (required for "set_values").',
+                  description:
+                    'Filter values (set_values). With hierarchy, each entry is a node given by "value" alone ' +
+                    '(plus "node_type"); a node cannot be excluded.',
                   items: {
                     type: 'object',
                     properties: {
                       value: {
                         type: 'string',
-                        description: 'External (display) value to filter on (lower bound of an interval).',
+                        description:
+                          'External (display) value to filter on, in the format the characteristic shows it ' +
+                          '(lower bound of an interval). Omitted when "variable" supplies the lower bound.',
+                      },
+                      operator: {
+                        type: 'string',
+                        enum: ['Equal', 'GreaterEqual', 'GreaterThan', 'LessEqual', 'LessThan', 'ContainsPattern'],
+                        description:
+                          'Comparison for a single value (default Equal). ContainsPattern takes a pattern with ' +
+                          '"*" and is not available for default values. Not on an interval.',
+                      },
+                      variable: {
+                        type: 'string',
+                        description: 'Variable supplying the lower bound of an interval instead of "value" (e.g. "VAR_NAME").',
+                      },
+                      offset: {
+                        type: 'integer',
+                        description: 'Offset added to "variable" (e.g. -11).',
+                      },
+                      high_variable: {
+                        type: 'string',
+                        description: 'Variable supplying the upper bound of an interval instead of "high".',
+                      },
+                      high_offset: {
+                        type: 'integer',
+                        description: 'Offset added to "high_variable".',
+                      },
+                      node_type: {
+                        type: 'string',
+                        enum: ['text', 'value'],
+                        description:
+                          'With hierarchy: which node is meant when a text node and a characteristic value of ' +
+                          'the hierarchy carry the same name.',
                       },
                       internal_value: {
                         type: 'string',
@@ -3428,7 +3924,6 @@ const TOOL_DEFINITIONS = [
                         description: 'If true, this restriction is an exclusion ("not equal"). Include and exclude entries may be mixed on one characteristic.',
                       },
                     },
-                    required: ['value'],
                   },
                 },
               },
@@ -3448,7 +3943,8 @@ const TOOL_DEFINITIONS = [
         'sign inversion, input readiness, disaggregation, constant selection, local calculation) and ' +
         'exception aggregation, nest members and place them at a position, and remove members. Restrict members ' +
         'to hierarchy nodes or hierarchy node variables, replace a member\'s restrictions, and move all node ' +
-        'restrictions from one hierarchy to another. All operations are applied in a single save. ' +
+        'restrictions from one hierarchy to another. Duplicate a member, and set the display settings of a ' +
+        'structure of the query (visibility, zero suppression). All operations are applied in a single save. ' +
         'Member operations also apply to a reusable key figure structure referenced via ' +
         'bw_update_query_layout add_structure. ' +
         'All names must be technical names (e.g. "IOBJ_NAME", "CKF_NAME", "QUERY_NAME").',
@@ -3500,6 +3996,8 @@ const TOOL_DEFINITIONS = [
                     'set_member_properties',
                     'set_member_restrictions',
                     'switch_hierarchy',
+                    'duplicate_member',
+                    'set_structure_properties',
                   ],
                   description:
                     'add_key_figure: add a basic key figure (infoobject). add_ckf / add_rkf: add a reference ' +
@@ -3513,8 +4011,29 @@ const TOOL_DEFINITIONS = [
                     'add_selection / add_formula in the same call. set_member_restrictions: replace or remove the characteristic restrictions of ' +
                     'a matched member, keeping its key figure. switch_hierarchy: move every node restriction ' +
                     '(fixed nodes and node variables) from from_hierarchy to to_hierarchy, in the whole ' +
-                    'structure or, with a matcher, in one member. Members are matched at any depth, so a nested ' +
+                    'structure or, with a matcher, in one member. duplicate_member: copy a matched member with ' +
+                    'everything nested under it and place the copy right after it; properties apply to the copy ' +
+                    '(e.g. a new description). set_structure_properties: set visibility, suppress_zeros and / or technical_name of ' +
+                    'the addressed structure; for a referenced reusable structure these belong to that structure ' +
+                    '(bw_update_structure). Members are matched at any depth, so a nested ' +
                     'child can be targeted too.',
+                },
+                visibility: {
+                  type: 'string',
+                  enum: ['Standard', 'SwitchableViaVariable'],
+                  description:
+                    '"set_structure_properties": which members are shown — "Standard" (all) or ' +
+                    '"SwitchableViaVariable" (chosen at runtime; BW then asks for a technical name on every member).',
+                },
+                suppress_zeros: {
+                  type: 'boolean',
+                  description: '"set_structure_properties": whether the zero suppression of the query applies to the structure.',
+                },
+                technical_name: {
+                  type: 'string',
+                  description:
+                    '"set_structure_properties": technical name of the structure (e.g. "STRUCTURE_NAME"), under the ' +
+                    'rules of a member technical_name. Once set it can be changed but not removed.',
                 },
                 infoobject: {
                   type: 'string',
@@ -3560,7 +4079,9 @@ const TOOL_DEFINITIONS = [
                     'data COUNT, DELTA, NDIV0, NODIM, NOERR, FIX, DATE, TIME, CMR, SUMCT, SUMGT, SUMRT, SUMXT, SUMYT (1). ' +
                     'trig SIN, COS, TAN, SINH, COSH, TANH, ASIN, ACOS, ATAN (1). ' +
                     'boolean NOT (1); AND, OR, XOR and relational <, <=, <>, ==, >, >= (2); IF cond;true;false (3). ' +
-                    '(LEAF is not supported — BW needs a dedicated nullary token this tool does not emit.) ' +
+                    'LEAF (1): 1 for a single value, 0 for an aggregated value. SCAL, VECT (1, a constant only): the ' +
+                    'constant as a scalar that exists where the other operands do, or as a vector that exists like a ' +
+                    'posted key figure. ' +
                     'The infix/prefix XML encoding does not matter: BW stores formulas as an execution tree and normalizes ' +
                     'the display, so binary operators (%, **, MOD, relational, boolean) are accepted when emitted as prefix ' +
                     '— tested and confirmed. Only +,-,*,/ are emitted as XML infix.',
@@ -3604,13 +4125,42 @@ const TOOL_DEFINITIONS = [
                     },
                     disaggregation: {
                       description:
-                        'How an entered value is distributed: "copy", "no", "absolute", or false to restore ' +
-                        'the default.',
+                        'How an entered value is distributed: "copy", "no", "absolute", "delta" (only the ' +
+                        'difference to the previous value is distributed), or false to restore the default.',
                     },
                     disaggregation_reference: {
                       type: 'string',
                       description:
-                        'Reference member for disaggregation "absolute", by member id or description.',
+                        'Member whose values give the weights of the distribution, by member id or description; ' +
+                        'the member itself distributes by its own values. Without it the value is distributed ' +
+                        'equally. With disaggregation "absolute" or "delta" only.',
+                    },
+                    disaggregation_data_extension: {
+                      type: 'string',
+                      description:
+                        'Another member of the structure whose data decides which records the disaggregation ' +
+                        'creates, by member id or description. For an input-ready member with a disaggregation ' +
+                        'other than "no"; not together with a disaggregation_reference to another member.',
+                    },
+                    emphasize: { type: 'boolean', description: 'Highlight the values of the member.' },
+                    node_expanded: {
+                      type: 'boolean',
+                      description: 'Whether a member with child members starts expanded (true) or collapsed (false).',
+                    },
+                    technical_name: {
+                      description:
+                        'Technical name of the member (e.g. "MEMBER_NAME"): letters, digits, "_" and "/", at most ' +
+                        '30 characters, unique in the query. false removes it.',
+                    },
+                    calculation_priority: {
+                      type: 'integer',
+                      minimum: 0,
+                      maximum: 999,
+                      description:
+                        'Formula members only: priority of the formula in the symmetrical calculation mode of a ' +
+                        'planning query. A query is in that mode once an input-ready formula carries an inverse ' +
+                        'formula on itself (inverse with the formula as target, which can be given in the same ' +
+                        'operation); it is refused otherwise.',
                     },
                     constant_selection: {
                       type: 'boolean',
@@ -3618,6 +4168,32 @@ const TOOL_DEFINITIONS = [
                     },
                     scaling: {
                       description: 'Scaling as a power of ten, 0-9 (3 = thousands), or false to restore the default.',
+                    },
+                    currency_conversion: {
+                      description:
+                        'Currency translation of the member, or false to remove it. type names the currency translation type; only ' +
+                        'the types usable on the InfoProvider of the query are accepted. A type that defines its ' +
+                        'target itself takes nothing else. A type that leaves the target open needs target (a fixed ' +
+                        'currency key) or target_variable (a variable on 0CURRENCY). Variables the type is defined ' +
+                        'with are embedded in the query automatically. Query structure members only.',
+                      properties: {
+                        type: { type: 'string' },
+                        target: { type: 'string' },
+                        target_variable: { type: 'string' },
+                      },
+                    },
+                    unit_conversion: {
+                      description:
+                        'Unit conversion of the member, or false to remove it. type names the unit conversion type; only ' +
+                        'the types usable on the InfoProvider of the query are accepted. A type that defines its ' +
+                        'target itself takes nothing else. A type that leaves the target open needs target (a fixed ' +
+                        'unit key) or target_variable (a variable on 0UNIT). Variables the type is defined ' +
+                        'with are embedded in the query automatically. Query structure members only.',
+                      properties: {
+                        type: { type: 'string' },
+                        target: { type: 'string' },
+                        target_variable: { type: 'string' },
+                      },
                     },
                     calculation: {
                       description:
@@ -3629,13 +4205,23 @@ const TOOL_DEFINITIONS = [
                         'maximum, detValuesCounter, detValuesCounterNonEmpty, movingAverage, movingAverageNonEmpty ' +
                         '(read back as movingAverage), normalizeNGLR, normalizeOverall, normalizeUnrestOverall, ' +
                         'rankNumber, olympicRankNumber, hide. apply_to_result: use the calculated single values ' +
-                        'for the result (false is what the modeling tools write). cumulation: show values cumulated.',
+                        'for the result (false is what the modeling tools write). cumulation: show values cumulated. ' +
+                        'aggr_direction: direction of cumulation and of the single value calculations, blank ' +
+                        '(default), alongRows or alongColumns.',
                       properties: {
                         result_as: { type: 'string' },
                         single_values_as: { type: 'string' },
                         apply_to_result: { type: 'boolean' },
                         cumulation: { type: 'boolean' },
+                        aggr_direction: { type: 'string', enum: ['blank', 'alongRows', 'alongColumns'] },
                       },
+                    },
+                    formula_collision: {
+                      type: 'string',
+                      enum: ['none', 'this', 'other'],
+                      description:
+                        'Formula members only: which formula applies in a cell where this formula meets a formula of ' +
+                        'the other structure — "this" one, the "other" one, or "none" for the default order.',
                     },
                   },
                 },
@@ -3668,7 +4254,9 @@ const TOOL_DEFINITIONS = [
                       type: 'string',
                       description:
                         'Member an entered value is written back to, by member id or description — ' +
-                        'normally the plannable child of the formula.',
+                        'normally the plannable child of the formula. The backend wants one inverse formula per ' +
+                        'input-ready operand; add them one call entry at a time. The formula itself as target ' +
+                        'puts the query into symmetrical calculation mode.',
                     },
                     formula: {
                       type: 'object',
@@ -3689,82 +4277,10 @@ const TOOL_DEFINITIONS = [
                     'Local restrictions on the member. Each entry restricts one characteristic; the value ' +
                     'schema matches bw_update_query_filter set_values. Optional on the add actions; required on ' +
                     '"add_selection" and "set_member_restrictions". On "set_member_restrictions" an entry ' +
-                    'replaces the member\'s restriction on that characteristic, and an entry without values ' +
-                    'and node_variable removes it. A characteristic can be restricted in only one of the two ' +
+                    'replaces the member\'s restriction on that characteristic, and an entry without values, ' +
+                    'variables and node_variable removes it. A characteristic can be restricted in only one of the two ' +
                     'structures of a query.',
-                  items: {
-                    type: 'object',
-                    properties: {
-                      infoobject: {
-                        type: 'string',
-                        description: 'Characteristic technical name to restrict (e.g. "IOBJ_NAME").',
-                      },
-                      hierarchy: {
-                        type: 'string',
-                        description:
-                          'Hierarchy of the characteristic (e.g. "HIERARCHY_NAME"). When set, each value is a ' +
-                          'node of that hierarchy, restricting to the node and everything below it: a text node ' +
-                          'by its name, or a characteristic value in the tree by its external or internal key. ' +
-                          'Intervals and exclusions are not available for nodes. Version and key date stay blank. ' +
-                          'Also the hierarchy node_variable selects nodes of.',
-                      },
-                      node_variable: {
-                        type: 'string',
-                        description:
-                          'Hierarchy node variable (type HierarchyNodes) on this characteristic (e.g. "VAR_NAME"); ' +
-                          'requires hierarchy. It is embedded in the query on save.',
-                      },
-                      values: {
-                        type: 'array',
-                        description:
-                          'Restriction values (single values, intervals via "high", exclusions via "exclude"), ' +
-                          'or node names when hierarchy is set.',
-                        items: {
-                          type: 'object',
-                          properties: {
-                            value: {
-                              type: 'string',
-                              description: 'External (display) value (lower bound of an interval).',
-                            },
-                            internal_value: {
-                              type: 'string',
-                              description: 'Internal value for "value". Defaults to value if omitted.',
-                            },
-                            node_type: {
-                              type: 'string',
-                              enum: ['text', 'value'],
-                              description:
-                                'Only with hierarchy: which node is meant when the hierarchy holds a text node and a ' +
-                                'characteristic value of the same name — "text" for the text node, "value" for the ' +
-                                'characteristic value in the tree. Without it such a name is refused with both listed.',
-                            },
-                            description: {
-                              type: 'string',
-                              description: 'Optional description for "value".',
-                            },
-                            high: {
-                              type: 'string',
-                              description: 'Upper bound (external value) of an interval. When set, the restriction becomes "Between".',
-                            },
-                            high_internal_value: {
-                              type: 'string',
-                              description: 'Internal value for "high". Defaults to high if omitted.',
-                            },
-                            high_description: {
-                              type: 'string',
-                              description: 'Optional description for "high".',
-                            },
-                            exclude: {
-                              type: 'boolean',
-                              description: 'If true, this restriction is an exclusion ("not equal").',
-                            },
-                          },
-                          required: ['value'],
-                        },
-                      },
-                    },
-                    required: ['infoobject'],
-                  },
+                  items: MEMBER_RESTRICTION_ITEM,
                 },
                 from_hierarchy: {
                   type: 'string',
@@ -3793,8 +4309,9 @@ const TOOL_DEFINITIONS = [
       name: 'bw_update_query_settings',
       description:
         'Change query-level display and behaviour settings of an existing BW Query (description, zero ' +
-        'suppression, result position, sign presentation, zero presentation, universal display hierarchy, ' +
-        'document links, and related flags). Only the provided settings are applied in a single save. ' +
+        'suppression, key date, remote access, result position, sign presentation, zero presentation, universal ' +
+        'display hierarchy, document links, runtime properties such as read mode and cache mode, and related flags). ' +
+        'Only the provided settings are applied in a single save. ' +
         'The InfoProvider, technical name, and package cannot be changed. ' +
         'All names must be technical names (e.g. "QUERY_NAME").',
       inputSchema: {
@@ -3811,6 +4328,35 @@ const TOOL_DEFINITIONS = [
           description: { type: 'string', description: 'Query description text.' },
           zero_suppression_rows: { type: 'boolean', description: 'Suppress zero-value rows.' },
           zero_suppression_columns: { type: 'boolean', description: 'Suppress zero-value columns.' },
+          zero_suppression_mode: {
+            type: 'string',
+            enum: ['forResultsOnly', 'forAllValues'],
+            description:
+              'What the zero suppression looks at: a row or column goes when its result is zero, or only when ' +
+              'all its values are zero. Kept only while the suppression of rows or columns is on.',
+          },
+          key_date: {
+            type: 'string',
+            description: 'Key date of the query: "system" for the system date, or a fixed date as YYYYMMDD or YYYY-MM-DD.',
+          },
+          key_date_variable: {
+            type: 'string',
+            description:
+              'Single value variable on 0CALDAY that supplies the key date (e.g. "VAR_NAME"). It is embedded in the ' +
+              'query; the variable used before is taken out when nothing else uses it. Not together with key_date.',
+          },
+          rfc_enabled: { type: 'boolean', description: 'Remote access by OLE DB for OLAP.' },
+          easy_query: { type: 'boolean', description: 'Remote access as Easy Query.' },
+          odata_support: {
+            type: 'boolean',
+            description: 'Remote access by OData. Switching it on starts the generation of the gateway service for the query.',
+          },
+          hana_view: {
+            type: 'boolean',
+            description:
+              'External SAP HANA view for the query; needs a provider that has one itself. A remote access switch ' +
+              'the backend does not take over is listed in not_applied.',
+          },
           result_position_top: { type: 'boolean', description: 'Place the result row on top.' },
           result_position_left: { type: 'boolean', description: 'Place the result column on the left.' },
           sign_presentation: {
@@ -3868,6 +4414,22 @@ const TOOL_DEFINITIONS = [
               'Order of the variables on the variable screen, as technical names (e.g. ["VARIABLE_A", "VARIABLE_B"]). ' +
               'Variables that are not named follow in their current order.',
           },
+          runtime_properties: {
+            type: 'object',
+            description:
+              'Runtime properties the query overrides; every property not set follows the InfoProvider. A value sets ' +
+              'the override, null removes it. An empty object {} saves nothing and lists every property the query ' +
+              'offers with its values, their meaning and the default. Properties: integrity_profile, read_mode ' +
+              '("A" all data at once, "X" on navigation, "H" on navigation and hierarchy expansion), cache_mode ' +
+              '("I" inactive, "0" local, "D" database), cache_usage_mode, cache_despite_virtual_characteristics, ' +
+              'hana_operations, materialize_intermediate_result, force_calculation_scenario, ' +
+              'use_selection_of_structure_elements, read_child_members, olap_effort, optimization_mode, ' +
+              'optimization_periods, high_precision, no_parallel_processing, formula_after_aggregation, ' +
+              'generation_log, statistic_detail_level, document_support, document_store. ' +
+              'Switches take true or false, the others the ' +
+              'value codes of the system. The values are checked against the rules of the system, including how ' +
+              'one property narrows another (an integrity profile fixes read mode and cache mode, for example).',
+          },
         },
         required: ['query_name'],
       },
@@ -3877,10 +4439,12 @@ const TOOL_DEFINITIONS = [
       description:
         'Manage the cell definitions of an existing BW Query that has two structures (one on each axis): ' +
         'add reference cells (make the value at an intersection of a member of each structure addressable), ' +
-        'add formula cells at an intersection, add help cells (formula or selection cells outside the grid, ' +
-        'used as reusable operands such as a unit-free denominator), change a cell\'s formula, description, ' +
-        'decimals or scaling, and remove cells. Members and cells are addressed by description or id; ' +
-        'bw_get_query lists the existing cells with the member descriptions they sit on. ' +
+        'add formula cells or selection cells at an intersection, add help cells (formula or selection cells ' +
+        'outside the grid, used as reusable operands such as a unit-free denominator), change a cell\'s formula, ' +
+        'selection, description and display, calculation and planning properties, duplicate cells, remove ' +
+        'cells, and decide which setting wins where a member of one structure meets a member of the other ' +
+        '(prioritize). Members and cells are addressed by description or id; bw_get_query lists the existing ' +
+        'cells with the member descriptions they sit on, and the priorities. ' +
         'All operations are applied in a single save.',
       inputSchema: {
         type: 'object',
@@ -3901,15 +4465,23 @@ const TOOL_DEFINITIONS = [
               properties: {
                 action: {
                   type: 'string',
-                  enum: ['add_reference_cell', 'add_formula_cell', 'add_help_cell', 'update_cell', 'remove_cell'],
+                  enum: [
+                    'add_reference_cell', 'add_formula_cell', 'add_selection_cell', 'add_help_cell',
+                    'update_cell', 'duplicate_cell', 'remove_cell', 'prioritize',
+                  ],
                   description:
                     'add_reference_cell: a ReferenceCell at row_member × column_member. ' +
                     'add_formula_cell: a FormulaCell at row_member × column_member (formula required). ' +
+                    'add_selection_cell: a SelectionCell at row_member × column_member, which replaces what the two ' +
+                    'members select there (key_figure required, optional restrictions). ' +
                     'add_help_cell: a help cell outside the grid, either a formula cell (formula) or a selection ' +
                     'cell (key_figure, optional restrictions); description required. ' +
-                    'update_cell: change formula / description / decimals / scaling of the cell given by cell, or ' +
-                    'by row_member × column_member. remove_cell: remove that cell; refused while another cell\'s ' +
-                    'formula references it.',
+                    'update_cell: change formula, key_figure / restrictions (selection cell), description, decimals, ' +
+                    'scaling or properties of the cell given by cell, or by row_member × column_member. ' +
+                    'duplicate_cell: copy that cell to to_row_member × to_column_member, or as a help cell ' +
+                    '(as_help_cell). remove_cell: remove that cell; refused while another cell\'s formula ' +
+                    'references it. prioritize: move members and/or cells to the top of the priority list of ' +
+                    'property, so that their setting applies where it meets another one.',
                 },
                 row_member: {
                   type: 'string',
@@ -3924,7 +4496,7 @@ const TOOL_DEFINITIONS = [
                 },
                 cell: {
                   type: 'string',
-                  description: 'Existing cell for update_cell / remove_cell, by description or id.',
+                  description: 'Existing cell for update_cell / duplicate_cell / remove_cell, by description or id.',
                 },
                 description: {
                   type: 'string',
@@ -3943,29 +4515,68 @@ const TOOL_DEFINITIONS = [
                 },
                 key_figure: {
                   type: 'string',
-                  description: 'Selection help cell: technical name of the key figure it reads (e.g. "IOBJ_NAME").',
+                  description: 'Selection cell: technical name of the key figure it reads (e.g. "IOBJ_NAME").',
                 },
                 restrictions: {
                   type: 'array',
-                  description: 'Selection help cell: characteristic restrictions, same shape as in bw_update_query_key_figures.',
+                  description:
+                    'Selection cell: characteristic restrictions, same shape as in bw_update_query_key_figures. ' +
+                    'With update_cell they replace the existing restrictions.',
                   items: {
                     type: 'object',
                     properties: {
                       infoobject: { type: 'string', description: 'Characteristic technical name.' },
+                      variables: {
+                        type: 'array',
+                        description:
+                          'Variables restricting the characteristic, alone or next to values (e.g. the month ' +
+                          'before the one entered: offset -1). They are embedded in the query on save. Not for ' +
+                          'hierarchy node variables.',
+                        items: {
+                          type: 'object',
+                          properties: {
+                            name: { type: 'string', description: 'Technical name of the variable (e.g. "VAR_NAME").' },
+                            operator: {
+                              type: 'string',
+                              enum: ['Equal', 'GreaterEqual', 'GreaterThan', 'LessEqual', 'LessThan'],
+                              description: 'Comparison with the variable value (default Equal).',
+                            },
+                            offset: { type: 'integer', description: 'Offset added to the variable value (e.g. -1).' },
+                            exclude: { type: 'boolean', description: 'If true, the variable value is excluded. Only with the operator Equal.' },
+                          },
+                          required: ['name'],
+                        },
+                      },
                       values: {
                         type: 'array',
                         items: {
                           type: 'object',
                           properties: {
                             value: { type: 'string' },
+                            internal_value: { type: 'string', description: 'Internal value for "value". Defaults to value if omitted.' },
                             high: { type: 'string', description: 'Upper bound of an interval.' },
+                            high_internal_value: { type: 'string', description: 'Internal value for "high". Defaults to high if omitted.' },
                             exclude: { type: 'boolean' },
+                            operator: {
+                              type: 'string',
+                              enum: ['Equal', 'GreaterEqual', 'GreaterThan', 'LessEqual', 'LessThan', 'ContainsPattern'],
+                              description: 'Comparison for a single value (default Equal). Not on an interval or a node.',
+                            },
+                            variable: {
+                              type: 'string',
+                              description: 'Variable supplying the lower bound of an interval instead of "value" (e.g. "VAR_NAME").',
+                            },
+                            offset: { type: 'integer', description: 'Offset added to "variable" (e.g. -11).' },
+                            high_variable: {
+                              type: 'string',
+                              description: 'Variable supplying the upper bound of an interval instead of "high".',
+                            },
+                            high_offset: { type: 'integer', description: 'Offset added to "high_variable".' },
                           },
-                          required: ['value'],
                         },
                       },
                     },
-                    required: ['infoobject', 'values'],
+                    required: ['infoobject'],
                   },
                 },
                 decimals: {
@@ -3973,6 +4584,55 @@ const TOOL_DEFINITIONS = [
                 },
                 scaling: {
                   description: 'Scaling factor as a power of ten 0-9 for the cell, or false to return to the default.',
+                },
+                properties: {
+                  type: 'object',
+                  description:
+                    'Display, calculation and planning properties of the cell, with the keys and values of the ' +
+                    'member properties of bw_update_query_key_figures: hidden, emphasize, sign_inversion, scaling, ' +
+                    'decimals, calculation, input_mode, disaggregation, disaggregation_reference (another cell, or ' +
+                    'the cell itself), currency_conversion, unit_conversion, technical_name, exception_aggregation ' +
+                    '(formula cell only), constant_selection (selection cell only). A property set here moves the ' +
+                    'cell to the top of the priority list of that property.',
+                },
+                to_row_member: {
+                  type: 'string',
+                  description: 'duplicate_cell: member of one structure the copy sits on, with to_column_member.',
+                },
+                to_column_member: {
+                  type: 'string',
+                  description: 'duplicate_cell: member of the other structure the copy sits on.',
+                },
+                as_help_cell: {
+                  type: 'boolean',
+                  description:
+                    'duplicate_cell: copy a formula or selection cell as a help cell instead; description names ' +
+                    'the copy (default: the description with " (copy)").',
+                },
+                members: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: 'prioritize: structure members whose setting is to win, by description or id.',
+                },
+                cells: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: 'prioritize: cells whose setting is to win, by description or id.',
+                },
+                property: {
+                  type: 'string',
+                  enum: [
+                    'all', 'scaling', 'decimals', 'sign_inversion', 'emphasize', 'formula_collision', 'single_values_as',
+                    'cumulation', 'result_as', 'input_mode', 'disaggregation', 'currency_conversion', 'unit_conversion',
+                    'conversion_target',
+                  ],
+                  description: 'prioritize: the property whose priority list is changed (default "all").',
+                },
+                reset_cells: {
+                  type: 'boolean',
+                  description:
+                    'prioritize with members: also set that property of the grid cells on those members back to ' +
+                    'the default, so that no cell overrides the member.',
                 },
               },
               required: ['action'],
@@ -3983,13 +4643,70 @@ const TOOL_DEFINITIONS = [
       },
     },
     {
+      name: 'bw_copy_query_component',
+      description:
+        'Save a reusable query component under a new name: a restricted key figure, a calculated key figure, ' +
+        'a structure, a variable or a filter. The copy is a component of its own with the same definition on the ' +
+        'same InfoProvider; variables and key figures the source refers to are referred to by the copy as well, ' +
+        'not copied. A query is copied with bw_create_query and copy_from.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          type: {
+            type: 'string',
+            enum: ['rkf', 'ckf', 'structure', 'variable', 'filter'],
+            description: 'What the source is.',
+          },
+          source_name: {
+            type: 'string',
+            description: 'Technical name of the component to copy (e.g. "COMPONENT_NAME").',
+          },
+          target_name: {
+            type: 'string',
+            description: 'Technical name of the copy; must not exist yet.',
+          },
+          description: {
+            type: 'string',
+            description: 'Description of the copy; defaults to the description of the source.',
+          },
+          package: {
+            type: 'string',
+            description: 'Package of the copy (default "$TMP").',
+          },
+          transport_request: {
+            type: 'string',
+            description: 'Transport request, required for a transportable package.',
+          },
+        },
+        required: ['type', 'source_name', 'target_name'],
+      },
+    },
+    {
+      name: 'bw_generate_query',
+      description:
+        'Generate the runtime object of a query again, as "Generate Query" does in the modeling tools — ' +
+        'for a query whose generated program is outdated or broken. Nothing in the definition changes.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          query_name: {
+            type: 'string',
+            description: 'Technical name of the query (e.g. "QUERY_NAME").',
+          },
+        },
+        required: ['query_name'],
+      },
+    },
+    {
       name: 'bw_update_query_exceptions',
       description:
         'Manage the exceptions (alert levels that colour data cells) of an existing BW Query: add exceptions ' +
-        'with thresholds per alert level, change them, and remove them. An exception is evaluated on the data ' +
+        'with thresholds per alert level, change them, duplicate them, and remove them. An exception is evaluated on the data ' +
         'cells of one member per structure or on all elements of a structure, and can colour the evaluated ' +
         'cell or other cells. Members and exceptions are addressed by description or id; bw_get_query lists ' +
         'the existing exceptions. for_each_member creates the same exception once per listed member. ' +
+        'cell_restrictions narrow the exception per characteristic of the query (totals only, one value, one ' +
+        'hierarchy level). ' +
         'All operations are applied in a single save.',
       inputSchema: {
         type: 'object',
@@ -4010,17 +4727,22 @@ const TOOL_DEFINITIONS = [
               properties: {
                 action: {
                   type: 'string',
-                  enum: ['add_exception', 'update_exception', 'remove_exception'],
+                  enum: ['add_exception', 'update_exception', 'remove_exception', 'duplicate_exception'],
                   description:
                     'add_exception: a new exception (description and thresholds required). ' +
                     'update_exception: change the exception given by exception; only the fields passed change, ' +
-                    'thresholds replace the whole list. remove_exception: remove that exception.',
+                    'thresholds and cell_restrictions each replace their whole list. remove_exception: remove ' +
+                    'that exception. duplicate_exception: a copy of that exception, appended after the others.',
                 },
                 exception: {
                   type: 'string',
-                  description: 'Existing exception by description or id (update_exception, remove_exception).',
+                  description:
+                    'Existing exception by description or id (update_exception, remove_exception, duplicate_exception).',
                 },
-                description: { type: 'string', description: 'Text of the exception.' },
+                description: {
+                  type: 'string',
+                  description: 'Text of the exception. duplicate_exception: text of the copy (default: the text with " (copy)").',
+                },
                 thresholds: {
                   type: 'array',
                   description: 'One entry per threshold, e.g. GreaterThan 0 → Good1 and LessThan 0 → Bad1.',
@@ -4067,6 +4789,52 @@ const TOOL_DEFINITIONS = [
                   description: 'Evaluate before list calculations such as result calculations (default true).',
                 },
                 affects_data_cells: { type: 'boolean', description: 'Show the alert in data cells (default true).' },
+                cell_restrictions: {
+                  type: 'array',
+                  description:
+                    'The cells the exception applies to, one entry per characteristic at most. The list replaces ' +
+                    'the existing one; an empty list removes all restrictions.',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      infoobject: {
+                        type: 'string',
+                        description:
+                          'A characteristic in the rows, columns or free characteristics of the query (e.g. "IOBJ_NAME").',
+                      },
+                      operator: {
+                        type: 'string',
+                        enum: ['Everything', 'TotalsOnly', 'EverythingExceptTotals', 'FixedValue', 'Level'],
+                        description:
+                          'Everything: all cells of the characteristic. TotalsOnly: result rows only. ' +
+                          'EverythingExceptTotals: all but the result rows. FixedValue: the cells of one ' +
+                          'characteristic value. Level: the cells of one hierarchy level.',
+                      },
+                      value: {
+                        type: ['number', 'string'],
+                        description: 'FixedValue: the characteristic value. Level: the hierarchy level as a whole number.',
+                      },
+                      variable: {
+                        type: 'string',
+                        description: 'FixedValue only: a characteristic value variable on the characteristic instead of value.',
+                      },
+                    },
+                    required: ['infoobject', 'operator'],
+                  },
+                },
+                other_characteristics: {
+                  type: 'string',
+                  enum: ['Everything', 'TotalsOnly'],
+                  description:
+                    'How the exception applies to the characteristics without a cell restriction: all their cells ' +
+                    '(default) or their result rows only.',
+                },
+                characteristic_cells: {
+                  type: ['string', 'boolean'],
+                  enum: ['Rows', 'Columns', 'RowsAndColumns', false],
+                  description:
+                    'Show the alert in the characteristic cells of that axis as well; false switches it off (default).',
+                },
                 for_each_member: {
                   type: 'array',
                   items: { type: 'string' },
@@ -4084,13 +4852,108 @@ const TOOL_DEFINITIONS = [
       },
     },
     {
+      name: 'bw_update_query_conditions',
+      description:
+        'Manage the conditions of an existing BW Query: a condition keeps only the rows or columns whose key ' +
+        'figure values meet its parameters, such as the ten largest or everything above a threshold. Add ' +
+        'conditions, change them, and remove them. A parameter looks at one member per structure and compares ' +
+        'it with a value or a formula variable. Members and conditions are addressed by description or id; ' +
+        'bw_get_query lists the existing conditions. All operations are applied in a single save.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          query_name: {
+            type: 'string',
+            description: 'Technical name of the query to modify (e.g. "QUERY_NAME").',
+          },
+          transport: {
+            type: 'string',
+            description: 'Transport request number (e.g. DEVK900123). Only needed when the query lives on a transportable package; omit for $TMP queries.',
+          },
+          operations: {
+            type: 'array',
+            description: 'Condition changes, applied in order in one save cycle.',
+            items: {
+              type: 'object',
+              properties: {
+                action: {
+                  type: 'string',
+                  enum: ['add_condition', 'update_condition', 'remove_condition'],
+                  description:
+                    'add_condition: a new condition (description and parameters required). ' +
+                    'update_condition: change the condition given by condition; only the fields passed change, ' +
+                    'parameters replace the whole list. remove_condition: remove that condition.',
+                },
+                condition: {
+                  type: 'string',
+                  description: 'Existing condition by description or id (update_condition, remove_condition).',
+                },
+                description: { type: 'string', description: 'Text of the condition.' },
+                parameters: {
+                  type: 'array',
+                  description: 'One entry per parameter, e.g. TopN 10 on a key figure. Several parameters must all be met.',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      members: {
+                        type: 'array',
+                        items: { type: 'string' },
+                        description:
+                          'The structure member the parameter looks at, by description or id. A query with two ' +
+                          'structures needs one member of each.',
+                      },
+                      operator: {
+                        type: 'string',
+                        enum: [
+                          'Equal', 'NotEqualTo', 'LessThan', 'GreaterThan', 'LessEqual', 'GreaterEqual', 'Between', 'NotBetween',
+                          'TopN', 'BottomN', 'Top%', 'Bottom%', 'TopSUM', 'BottomSUM',
+                        ],
+                      },
+                      value: { type: ['number', 'string'], description: 'Value, count or percentage; the low bound with Between / NotBetween.' },
+                      to_value: { type: ['number', 'string'], description: 'High bound with Between / NotBetween.' },
+                      variable: { type: 'string', description: 'Formula variable instead of value (technical name).' },
+                      to_variable: { type: 'string', description: 'Formula variable instead of to_value.' },
+                    },
+                    required: ['members', 'operator'],
+                  },
+                },
+                assignment: {
+                  type: 'string',
+                  enum: ['allIndependently', 'mostDetailedAlongRows', 'mostDetailedAlongColumns', 'individual'],
+                  description:
+                    'Which characteristics the condition applies to: every characteristic of the drilldown ' +
+                    'independently (default), the most detailed one along the rows or the columns, or the ones ' +
+                    'listed in characteristics.',
+                },
+                characteristics: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description:
+                    'Characteristics of the rows or columns the condition applies to (e.g. ["IOBJ_NAME"]); ' +
+                    'sets the assignment to individual.',
+                },
+                active: { type: 'boolean', description: 'Condition active (default true).' },
+                ignore_nulls: {
+                  type: 'boolean',
+                  description: 'Leave rows without a value out of the evaluation (default true on add_condition).',
+                },
+              },
+              required: ['action'],
+            },
+          },
+        },
+        required: ['query_name', 'operations'],
+      },
+    },
+    {
       name: 'bw_update_query_characteristic',
       description:
         'Set the display and access properties of the characteristics in an existing BW Query - the ' +
         'per-characteristic settings of the rows, columns, and free-characteristics areas: the query-specific ' +
         'description of the characteristic, display of result ' +
-        'rows, display as key/text, access type for result values (read mode), sorting, cumulation, display ' +
-        'level, and the hierarchy assignment with its display options. Pass "*" as infoobject to apply one ' +
+        'rows, display as key/text, access type for result values, filter value selection, refresh of ' +
+        'variables, sorting, cumulation, display level, and the hierarchy assignment (fixed or from ' +
+        'variables) with its display options. Pass "*" as infoobject to apply one ' +
         'set of properties to every characteristic in the layout. Every property also accepts "default", ' +
         'which drops the explicit value and falls back to the InfoObject/query default. All specs are ' +
         'applied in a single save. Characteristics must already be in the layout - add them with ' +
@@ -4142,13 +5005,52 @@ const TOOL_DEFINITIONS = [
                 },
                 access_type: {
                   type: 'string',
-                  enum: ['masterdata', 'characteristicRelations', 'factdata', 'dimensiondata', 'default'],
-                  description: 'Access type for result values (read mode): master data table, characteristic relationships, values posted in the InfoProvider, or posted values.',
+                  enum: ['masterdata', 'characteristicRelations', 'dimensiondata', 'default'],
+                  description: 'Access type for result values: all values of the master data table, the values the characteristic relationships allow, or posted values only.',
+                },
+                filter_value_selection: {
+                  type: 'string',
+                  enum: ['factdata', 'masterdata', 'characteristicRelations', 'dimensiondata', 'default'],
+                  description: 'Where the values offered for filtering come from while the query runs: only the values in the InfoProvider, the master data table, the characteristic relationships, or only the values posted for the navigation.',
+                },
+                refresh_variables: {
+                  type: 'string',
+                  enum: ['dynamically', 'asDesigned', 'default'],
+                  description: 'Whether the variables on the characteristic are refreshed dynamically or stay as designed.',
+                },
+                new_lines_value_help: {
+                  type: 'string',
+                  enum: ['masterdata', 'characteristicRelations', 'default'],
+                  description: 'Input-ready queries: where the value help in new lines takes its values from.',
                 },
                 cumulate: {
                   type: 'string',
                   enum: ['on', 'off', 'default'],
                   description: 'Show the characteristic cumulated.',
+                },
+                attributes: {
+                  type: 'array',
+                  description:
+                    'The display attributes shown next to the characteristic, in their order. Replaces the list: ' +
+                    'an attribute not named is taken out, [] clears it. Not with infoobject "*".',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      attribute: { type: 'string', description: 'Technical name of the attribute (e.g. "IOBJ_NAME").' },
+                      display_as: {
+                        type: 'string',
+                        enum: ['Key', 'Text', 'KeyAndText', 'TextAndKey', 'noDisplay', 'default'],
+                        description: 'How the attribute values are shown; "default" follows the InfoObject.',
+                      },
+                      text_type: {
+                        type: 'string',
+                        enum: ['standard', 'short', 'medium', 'long'],
+                        description: 'Which text is shown; only together with display_as.',
+                      },
+                      hidden: { type: 'boolean', description: 'Keep the attribute in the query without showing it (default false).' },
+                    },
+                    required: ['attribute'],
+                  },
                 },
                 display_level: {
                   type: 'string',
@@ -4184,9 +5086,24 @@ const TOOL_DEFINITIONS = [
                       type: 'string',
                       description: 'Technical name of the hierarchy; "" removes the assignment. Also switches the hierarchy on or off unless active is given explicitly.',
                     },
+                    name_variable: {
+                      type: 'string',
+                      description: 'Hierarchy variable on the characteristic that supplies the hierarchy instead of a fixed name (e.g. "VAR_NAME"). Not with infoobject "*".',
+                    },
                     active: { type: 'boolean', description: 'Whether the assigned hierarchy is active.' },
-                    version: { type: 'string', description: 'Hierarchy version.' },
-                    valid_to: { type: 'string', description: 'Key date of the hierarchy (YYYYMMDD).' },
+                    version: { type: 'string', description: 'Hierarchy version; only where the hierarchies of the characteristic are version-dependent.' },
+                    version_variable: {
+                      type: 'string',
+                      description: 'Variable on 0HIER_VERS that supplies the version instead of a fixed one (e.g. "VAR_NAME").',
+                    },
+                    valid_to: {
+                      type: 'string',
+                      description: 'Key date of the hierarchy (YYYYMMDD); "" follows the key date of the query. Only where the hierarchies of the characteristic are time-dependent.',
+                    },
+                    valid_to_variable: {
+                      type: 'string',
+                      description: 'Variable on 0CALDAY or 0DATE that supplies the key date of the hierarchy (e.g. "VAR_NAME").',
+                    },
                     expand_to_level: {
                       type: 'integer',
                       minimum: 0,
@@ -4920,6 +5837,62 @@ const TOOL_DEFINITIONS = [
       },
     },
     {
+      name: 'bw_get_key_figure_folders',
+      description:
+        'Read the folders the reusable key figures of an InfoProvider are filed under: for restricted and for ' +
+        'calculated key figures each, the folders with their nesting and the key figures in every folder and ' +
+        'outside of any.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          provider_name: { type: 'string', description: 'Technical name of the InfoProvider (e.g. "PROVIDER_NAME").' },
+        },
+        required: ['provider_name'],
+      },
+    },
+    {
+      name: 'bw_update_key_figure_folders',
+      description:
+        'Create, rename, move or delete the folders the reusable key figures of an InfoProvider are filed under. ' +
+        'Restricted and calculated key figures have separate folders, and a folder name is unique across both. ' +
+        'Deleting a folder moves its key figures and subfolders one level up; renaming keeps them in it. ' +
+        'To file a key figure under a folder, pass folder to bw_update_rkf / bw_update_ckf.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          provider_name: { type: 'string', description: 'Technical name of the InfoProvider (e.g. "PROVIDER_NAME").' },
+          operations: {
+            type: 'array',
+            minItems: 1,
+            description: 'Applied in order and stored together.',
+            items: {
+              type: 'object',
+              properties: {
+                action: { type: 'string', enum: ['create', 'update', 'delete'] },
+                name: {
+                  type: 'string',
+                  description: 'Folder name (e.g. "FOLDER_NAME"): at most 30 characters, stored in upper case.',
+                },
+                kind: {
+                  type: 'string',
+                  enum: ['rkf', 'ckf'],
+                  description: 'create: whether the folder holds restricted or calculated key figures. Taken from parent when one is given.',
+                },
+                description: { type: 'string', description: 'create, update: text shown for the folder.' },
+                parent: {
+                  type: 'string',
+                  description: 'create, update: folder the folder sits in; an empty string is the top level.',
+                },
+                new_name: { type: 'string', description: 'update: new name of the folder.' },
+              },
+              required: ['action', 'name'],
+            },
+          },
+        },
+        required: ['provider_name', 'operations'],
+      },
+    },
+    {
       name: 'bw_get_structure',
       description:
         'Read a global Structure defined at CompositeProvider level. ' +
@@ -4940,9 +5913,10 @@ const TOOL_DEFINITIONS = [
       name: 'bw_create_rkf',
       description:
         'Create one reusable Restricted Key Figure (RKF, TLOGO ELEM) on an InfoProvider. ' +
-        'Built for mass creation: one RKF per call — the agent loops. The RKF is created from a ' +
-        'base key figure plus one or more characteristic restrictions; each restriction value is ' +
-        'validated against the InfoProvider and mapped to its internal key before the write. ' +
+        'Built for mass creation: one RKF per call — the agent loops. The RKF restricts a basic key ' +
+        'figure (base_key_figure) or another reusable RKF or CKF (base_component) by characteristic ' +
+        'restrictions with fixed values or variables, optionally as a constant selection. Everything is ' +
+        'checked before the RKF is created. ' +
         'The RKF is written consistent (no separate activation step). ' +
         'All names must be technical names (e.g. "PROVIDER_NAME", "RKF_NAME", "KYF_NAME", "IOBJ_NAME").',
       inputSchema: {
@@ -4964,45 +5938,19 @@ const TOOL_DEFINITIONS = [
           },
           base_key_figure: {
             type: 'string',
-            description: 'Technical name of the base key figure to restrict (e.g. an amount key figure "KYF_NAME").',
+            description: 'Technical name of the basic key figure to restrict (e.g. "KYF_NAME"). One of base_key_figure and base_component is required.',
+          },
+          base_component: {
+            type: 'string',
+            description: 'Technical name of the reusable RKF or CKF to restrict (e.g. "CKF_NAME"), in place of base_key_figure.',
           },
           restrictions: {
             type: 'array',
-            description: 'Characteristic restrictions applied to the base key figure. At least one is required.',
-            items: {
-              type: 'object',
-              properties: {
-                characteristic: {
-                  type: 'string',
-                  description: 'Technical name of the characteristic to restrict (e.g. "IOBJ_NAME").',
-                },
-                operator: {
-                  type: 'string',
-                  enum: ['Equal', 'Between', 'LessThan', 'GreaterThan', 'LessEqual', 'GreaterEqual', 'Contains'],
-                  description: 'Comparison operator. Defaults to "Equal".',
-                },
-                values: {
-                  type: 'array',
-                  description:
-                    'Restriction values. For "Equal" several values may be given (multiple tokens in the ' +
-                    'same group). For "Between" every value needs both "low" and "high".',
-                  items: {
-                    type: 'object',
-                    properties: {
-                      low: { type: 'string', description: 'The (external) value, or the interval lower bound for "Between".' },
-                      high: { type: 'string', description: 'Interval upper bound; only for operator "Between".' },
-                    },
-                    required: ['low'],
-                  },
-                },
-                exclude: {
-                  type: 'boolean',
-                  description: 'When true, the restriction is an exclusion ("not equal to"). Defaults to false.',
-                },
-              },
-              required: ['characteristic', 'values'],
-            },
+            description: 'Characteristic restrictions applied to the base, one entry per characteristic.',
+            items: RKF_RESTRICTION_ITEM,
           },
+          properties: MEASURE_PROPERTIES,
+          folder: { type: 'string', description: MEASURE_FOLDER_DESCRIPTION },
           info_area: {
             type: 'string',
             description: 'Optional InfoArea (technical name). When omitted, no InfoArea is set.',
@@ -5018,7 +5966,7 @@ const TOOL_DEFINITIONS = [
               'omit for the local package.',
           },
         },
-        required: ['provider_name', 'technical_name', 'description', 'base_key_figure', 'restrictions'],
+        required: ['provider_name', 'technical_name', 'description'],
       },
     },
     {
@@ -5051,6 +5999,8 @@ const TOOL_DEFINITIONS = [
             properties: EXCEPTION_AGGREGATION_PROPS,
             required: ['type'],
           },
+          properties: MEASURE_PROPERTIES,
+          folder: { type: 'string', description: MEASURE_FOLDER_DESCRIPTION },
           info_area: { type: 'string', description: 'InfoArea the CKF is filed under.' },
           package: { type: 'string', description: 'Development package (default "$TMP").' },
           transport_request: { type: 'string', description: 'Transport request to record the CKF in.' },
@@ -5061,7 +6011,8 @@ const TOOL_DEFINITIONS = [
     {
       name: 'bw_update_ckf',
       description:
-        'Change a reusable Calculated Key Figure. Two call forms: pass "formula" to replace the whole ' +
+        'Change a reusable Calculated Key Figure: its formula, description, display and planning properties ' +
+        'and folder. For the formula there are two call forms: pass "formula" to replace the whole ' +
         'expression, or "operations" for targeted edits that leave the rest of the formula untouched — ' +
         'the usual case being "add another summand to a sum" without having to know or rebuild the ' +
         'existing formula. All operations are applied to one document and written in a single save, so ' +
@@ -5117,6 +6068,8 @@ const TOOL_DEFINITIONS = [
               required: ['action'],
             },
           },
+          properties: MEASURE_PROPERTIES,
+          folder: { type: 'string', description: MEASURE_FOLDER_DESCRIPTION + ' An empty string takes the key figure out of its folder.' },
           transport_request: { type: 'string', description: 'Transport request to record the change in.' },
         },
         required: ['component_name'],
@@ -5125,8 +6078,9 @@ const TOOL_DEFINITIONS = [
     {
       name: 'bw_update_rkf',
       description:
-        'Change a reusable Restricted Key Figure in place: description, base key figure and/or ' +
-        'restrictions. The UID stays the same, so references from CKFs, structures and queries stay ' +
+        'Change a reusable Restricted Key Figure in place: description, base (a basic key figure or a ' +
+        'reusable RKF/CKF), restrictions, display and planning properties and folder. A base that leads ' +
+        'back to the RKF itself is refused. The UID stays the same, so references from CKFs, structures and queries stay ' +
         'intact — unlike the delete-and-recreate that was the only correction path before, which is ' +
         'impossible once the RKF is referenced anywhere and blocked entirely on tiers where deletion ' +
         'is disabled. "restrictions" replaces the full set of characteristic restrictions when given.',
@@ -5135,38 +6089,17 @@ const TOOL_DEFINITIONS = [
         properties: {
           component_name: { type: 'string', description: 'Technical name of the RKF.' },
           description: { type: 'string', description: 'New description.' },
-          base_key_figure: { type: 'string', description: 'New base key figure InfoObject.' },
+          base_key_figure: { type: 'string', description: 'New base: a basic key figure InfoObject.' },
+          base_component: { type: 'string', description: 'New base: a reusable RKF or CKF (e.g. "CKF_NAME").' },
           restrictions: {
             type: 'array',
             description:
-              'Replaces ALL characteristic restrictions. Every value is validated against the ' +
-              'InfoProvider and mapped to its internal key before anything is written.',
-            items: {
-              type: 'object',
-              properties: {
-                characteristic: { type: 'string', description: 'Characteristic InfoObject to restrict on.' },
-                operator: {
-                  type: 'string',
-                  enum: ['Equal', 'Between', 'LessThan', 'GreaterThan', 'LessEqual', 'GreaterEqual', 'Contains'],
-                  description: 'Comparison operator (default "Equal").',
-                },
-                exclude: { type: 'boolean', description: 'Exclude the listed values instead of including them.' },
-                values: {
-                  type: 'array',
-                  description: 'Values to restrict to. "high" is required for operator "Between".',
-                  items: {
-                    type: 'object',
-                    properties: {
-                      low: { type: 'string', description: 'Value, or lower bound of a range.' },
-                      high: { type: 'string', description: 'Upper bound (operator "Between").' },
-                    },
-                    required: ['low'],
-                  },
-                },
-              },
-              required: ['characteristic', 'values'],
-            },
+              'Replaces ALL characteristic restrictions, one entry per characteristic; an empty list removes them. ' +
+              'Variables no restriction uses any more are taken out of the key figure.',
+            items: RKF_RESTRICTION_ITEM,
           },
+          properties: MEASURE_PROPERTIES,
+          folder: { type: 'string', description: MEASURE_FOLDER_DESCRIPTION + ' An empty string takes the key figure out of its folder.' },
           transport_request: { type: 'string', description: 'Transport request to record the change in.' },
         },
         required: ['component_name'],
@@ -5175,39 +6108,94 @@ const TOOL_DEFINITIONS = [
     {
       name: 'bw_create_structure',
       description:
-        'Create a reusable key figure structure on an InfoProvider — the object reporting queries ' +
-        'embed as an axis, so that one definition drives all of them. Members reference a reusable ' +
-        'CKF/RKF or a basic key figure and can carry their own text.',
+        'Create a reusable structure on an InfoProvider — the object reporting queries embed as an ' +
+        'axis, so that one definition drives all of them. A member shows a reusable CKF/RKF or a basic ' +
+        'key figure (optionally restricted), calculates a formula from other members, or is a selection ' +
+        'on characteristics alone; a structure of such selections serves as the characteristic structure ' +
+        'of a query. With from_query the structure a query defines for itself is saved as the reusable ' +
+        'structure and the query uses it from then on.',
       inputSchema: {
         type: 'object',
         properties: {
-          provider_name: { type: 'string', description: 'InfoProvider the structure is defined on.' },
+          provider_name: {
+            type: 'string',
+            description: 'InfoProvider the structure is defined on. Not needed with from_query: the structure goes on the InfoProvider of that query.',
+          },
           technical_name: { type: 'string', description: 'Technical name of the new structure.' },
           description: { type: 'string', description: 'Description of the structure.' },
           members: {
             type: 'array',
-            description: 'Members, in display order. Can be added later with bw_update_structure.',
+            description:
+              'Members, in display order. Can be added later with bw_update_structure. Each member takes one of ' +
+              'component_name, key_figure or formula; restrictions alone make a selection member without a key figure.',
             items: {
               type: 'object',
               properties: {
                 component_name: { type: 'string', description: 'Reusable CKF/RKF the member shows.' },
                 key_figure: { type: 'string', description: 'Basic key figure InfoObject the member shows.' },
-                description: { type: 'string', description: 'Member text (defaults to the referenced name).' },
+                formula: {
+                  type: 'object',
+                  description:
+                    'Formula the member calculates, with the node shape of bw_update_query_key_figures add_formula. ' +
+                    'A member operand ({ "type": "member", "description": "..." } or "member_id") and a component ' +
+                    'operand name members of this structure that precede the formula in the list.',
+                },
+                exception_aggregation: {
+                  type: 'object',
+                  description: 'Exception aggregation of a formula member: { "type": "AVG", "reference_characteristic": "IOBJ_NAME" }.',
+                  properties: EXCEPTION_AGGREGATION_PROPS,
+                },
+                restrictions: {
+                  type: 'array',
+                  description:
+                    'Characteristic restrictions of the member, one entry per characteristic. With component_name or ' +
+                    'key_figure they narrow that key figure; on their own they make a selection member. Variables ' +
+                    'named here are embedded in the structure.',
+                  items: MEMBER_RESTRICTION_ITEM,
+                },
+                description: {
+                  type: 'string',
+                  description: 'Member text (defaults to the referenced name). Required for a formula or selection member.',
+                },
                 properties: { type: 'object', description: 'Display and planning properties of the member.' },
               },
             },
+          },
+          from_query: {
+            type: 'string',
+            description:
+              'Technical name of a query (e.g. "QUERY_NAME") whose own structure is saved as this reusable structure, ' +
+              'members and display settings included. The query then uses the new structure in its place, and its ' +
+              'formulas, cells, exceptions and conditions follow. Not together with members.',
+          },
+          query_structure: {
+            type: 'string',
+            enum: ['key_figures', 'characteristics'],
+            description: 'With from_query: which structure of the query is taken (default "key_figures").',
+          },
+          visibility: {
+            type: 'string',
+            enum: ['Standard', 'SwitchableViaVariable'],
+            description:
+              'Which members are shown: "Standard" (all, the default) or "SwitchableViaVariable" (chosen at runtime; ' +
+              'BW then asks for a technical name on every member).',
+          },
+          suppress_zeros: {
+            type: 'boolean',
+            description: 'Whether the zero suppression of a query applies to this structure (default true).',
           },
           info_area: { type: 'string', description: 'InfoArea the structure is filed under.' },
           package: { type: 'string', description: 'Development package (default "$TMP").' },
           transport_request: { type: 'string', description: 'Transport request to record the structure in.' },
         },
-        required: ['provider_name', 'technical_name', 'description'],
+        required: ['technical_name', 'description'],
       },
     },
     {
       name: 'bw_update_structure',
       description:
-        'Change a reusable structure: add, remove or re-configure members. The change reaches every ' +
+        'Change a reusable structure: add, remove, duplicate or re-configure members, and set its display ' +
+        'settings (visibility, zero suppression). The change reaches every ' +
         'query that embeds the structure — which is the point, and the reason this goes at the ' +
         'structure itself rather than through one query that happens to use it. All operations are ' +
         'applied to one document and written in a single save.',
@@ -5216,30 +6204,62 @@ const TOOL_DEFINITIONS = [
         properties: {
           component_name: { type: 'string', description: 'Technical name of the structure.' },
           description: { type: 'string', description: 'New description of the structure itself.' },
+          visibility: {
+            type: 'string',
+            enum: ['Standard', 'SwitchableViaVariable'],
+            description:
+              'Which members are shown: "Standard" (all) or "SwitchableViaVariable" (chosen at runtime; BW then asks ' +
+              'for a technical name on every member).',
+          },
+          suppress_zeros: {
+            type: 'boolean',
+            description: 'Whether the zero suppression of a query applies to this structure.',
+          },
           operations: {
             type: 'array',
-            description: 'Member operations, applied in order.',
+            description: 'Member operations, applied in order. Optional when only description, visibility or suppress_zeros change.',
             items: {
               type: 'object',
               properties: {
                 action: {
                   type: 'string',
-                  enum: ['add_member', 'remove_member', 'set_member_properties'],
+                  enum: ['add_member', 'remove_member', 'set_member_properties', 'duplicate_member'],
                   description:
-                    'add_member: insert a member showing component_name or key_figure. remove_member / ' +
-                    'set_member_properties: act on an existing member, matched by member_id, description ' +
+                    'add_member: insert a member — one of component_name, key_figure or formula, or restrictions ' +
+                    'alone for a selection member without a key figure. remove_member / set_member_properties / ' +
+                    'duplicate_member: act on an existing member, matched by member_id, description ' +
                     'or component_name. set_member_properties changes properties, moves the member ' +
-                    '(position / parent), or both — at least one of the three is required.',
+                    '(position / parent), or both — at least one of the three is required. duplicate_member ' +
+                    'copies the member with everything nested under it and places the copy right after it; ' +
+                    'properties apply to the copy (e.g. a new description).',
                 },
                 component_name: { type: 'string', description: 'Reusable CKF/RKF the member shows, or matches on.' },
                 key_figure: { type: 'string', description: 'Basic key figure the member shows (add_member).' },
+                formula: {
+                  type: 'object',
+                  description:
+                    'add_member: formula the member calculates, with the node shape of bw_update_query_key_figures ' +
+                    'add_formula. Member and component operands name members of this structure.',
+                },
+                exception_aggregation: {
+                  type: 'object',
+                  description: 'add_member: exception aggregation of a formula member.',
+                  properties: EXCEPTION_AGGREGATION_PROPS,
+                },
+                restrictions: {
+                  type: 'array',
+                  description:
+                    'add_member: characteristic restrictions, one entry per characteristic. With component_name or ' +
+                    'key_figure they narrow that key figure; on their own they make a selection member (description required).',
+                  items: MEMBER_RESTRICTION_ITEM,
+                },
                 member_id: { type: 'string', description: 'Member id — the unambiguous matcher.' },
                 description: { type: 'string', description: 'Member text (set on add, matches on the others).' },
                 properties: {
                   type: 'object',
                   description:
                     'Display and planning properties. Only the fields given are changed. Optional on ' +
-                    'set_member_properties when position or parent is given.',
+                    'set_member_properties when position or parent is given. On duplicate_member they apply to the copy.',
                 },
                 parent: {
                   type: 'string',
@@ -5261,7 +6281,7 @@ const TOOL_DEFINITIONS = [
           },
           transport_request: { type: 'string', description: 'Transport request to record the change in.' },
         },
-        required: ['component_name', 'operations'],
+        required: ['component_name'],
       },
     },
     {
@@ -6258,8 +7278,8 @@ const TOOL_DEFINITIONS = [
     {
       name: 'bw_get_planning_filter',
       description:
-        'Read a planning filter — the selection a planning sequence step or an input template works on. ' +
-        'Returns its aggregation level, InfoArea, package, the restriction per characteristic (fixed values, ' +
+        'Read a planning filter — the selection a planning sequence step or an input template works on — or ' +
+        'another reusable filter. Returns its provider, InfoArea, package, the restriction per characteristic (fixed values, ' +
         'ranges, exclusions) and the variables it uses with their type, processing and input settings. ' +
         'A sequence step names its filter (bw_get_planning_sequence).',
       inputSchema: {
@@ -6343,15 +7363,17 @@ const TOOL_DEFINITIONS = [
     {
       name: 'bw_create_planning_filter',
       description:
-        'Create a planning filter on an aggregation level — the selection a planning sequence step or an input ' +
-        'template works on — with its restrictions in the same call: fixed values, ranges and exclusions per ' +
-        'characteristic, and characteristic variables. A variable is embedded in the filter as the modeling tools do. ' +
-        'Saved active; read it back with bw_get_planning_filter.',
+        'Create a reusable filter with its restrictions in the same call: fixed values, ranges and exclusions per ' +
+        'characteristic, and characteristic variables. On an aggregation level it is a planning filter — the ' +
+        'selection a planning sequence step or an input template works on; on any InfoProvider (infoprovider) it is ' +
+        'a filter the queries of that provider share (bw_update_query_filter, use_reusable_filter). A variable is ' +
+        'embedded in the filter as the modeling tools do. Saved active; read it back with bw_get_planning_filter.',
       inputSchema: {
         type: 'object',
         properties: {
           filter_name: { type: 'string', description: 'Technical name of the new filter (e.g. "OBJECT_NAME").' },
-          aggregation_level: { type: 'string', description: 'Aggregation level the filter is defined on (e.g. "OBJECT_NAME").' },
+          aggregation_level: { type: 'string', description: 'Aggregation level the filter is defined on (e.g. "OBJECT_NAME"). Either this or infoprovider.' },
+          infoprovider: { type: 'string', description: 'InfoProvider the filter is defined on when it is not an aggregation level (e.g. "PROVIDER_NAME").' },
           description: { type: 'string', description: 'Description of the filter.' },
           operations: {
             type: 'array',
@@ -6387,14 +7409,15 @@ const TOOL_DEFINITIONS = [
           package: { type: 'string', description: 'Package. Defaults to "$TMP".' },
           transport: { type: 'string', description: 'Transport request number. Required on systems with transport obligation.' },
         },
-        required: ['filter_name', 'aggregation_level', 'description'],
+        required: ['filter_name', 'description'],
       },
     },
     {
       name: 'bw_update_planning_filter',
       description:
-        'Change a planning filter: set the values or the variable of a characteristic (replacing its current ' +
-        'restriction), remove a restriction, or change the description. Restrictions not named stay as they are.',
+        'Change a planning filter or another reusable filter: set the values or the variable of a characteristic ' +
+        '(replacing its current restriction), remove a restriction, or change the description. Restrictions not ' +
+        'named stay as they are. A change BW reports as an error is taken back, so the filter stays as it was.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -8343,6 +9366,7 @@ async function handleToolCall(
           decimal_places: args?.decimal_places as number | 'default' | undefined,
           display_scaling: args?.display_scaling as number | 'default' | undefined,
           data_type: args?.data_type as string | undefined,
+          key_figure_type: args?.key_figure_type as string | undefined,
           high_precision: args?.high_precision as boolean | undefined,
           length: args?.length as number | undefined,
           output_length: args?.output_length as number | undefined,
@@ -8846,8 +9870,12 @@ async function handleToolCall(
           offset_start: args?.offset_start as number | undefined,
           offset_length: args?.offset_length as number | undefined,
           replacement_variable: args?.replacement_variable as string | undefined,
+          replacement_attribute: args?.replacement_attribute as string | undefined,
           dimension: args?.dimension as FormulaDimension | undefined,
           default_value: args?.default_value as number | undefined,
+          default_values: args?.default_values as VariableDefaultValue[] | undefined,
+          default_hierarchy: args?.default_hierarchy as string | undefined,
+          default_node: args?.default_node as VariableDefaultNode | undefined,
           unit: args?.unit as string | undefined,
           currency: args?.currency as string | undefined,
           input_type: args?.input_type as 'Optional' | 'MandatoryWithInitial' | 'MandatoryWithoutInitial' | undefined,
@@ -8891,8 +9919,18 @@ async function handleToolCall(
         text = await bwUpdateQueryCells(client, args as unknown as UpdateQueryCellsArgs);
         break;
 
+      case 'bw_copy_query_component':
+        text = await bwCopyQueryComponent(client, args as unknown as CopyComponentArgs);
+        break;
+      case 'bw_generate_query':
+        text = await bwGenerateQuery(client, args as unknown as GenerateQueryArgs);
+        break;
+
       case 'bw_update_query_exceptions':
         text = await bwUpdateQueryExceptions(client, args as unknown as UpdateQueryExceptionsArgs);
+        break;
+      case 'bw_update_query_conditions':
+        text = await bwUpdateQueryConditions(client, args as unknown as UpdateQueryConditionsArgs);
         break;
 
       case 'bw_update_query_characteristic':
@@ -9173,6 +10211,14 @@ async function handleToolCall(
 
       case 'bw_get_structure':
         text = await bwGetStructure(client, args?.component_name as string);
+        break;
+
+      case 'bw_get_key_figure_folders':
+        text = await bwGetKeyFigureFolders(client, args?.provider_name as string);
+        break;
+
+      case 'bw_update_key_figure_folders':
+        text = await bwUpdateKeyFigureFolders(client, args as unknown as UpdateKeyFigureFoldersArgs);
         break;
 
       case 'bw_create_rkf':
