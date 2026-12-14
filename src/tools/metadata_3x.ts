@@ -654,3 +654,79 @@ export async function readInfoSource3x(client: BwClient, name: string): Promise<
   if (targets.length === 0) out.push('  (none)');
   return out.join('\n');
 }
+
+// ── InfoSets (ISET) ─────────────────────────────────────────────────────────
+
+/**
+ * InfoSets have no REST resource on 7.50 either. Tables (verified on a 7.5 system): RSQISET (header),
+ * RSQISETT (texts), RSQTOBJ (the joined objects, TALIAS = their alias), RSQFOBJ (the fields in the
+ * InfoSet, FALIAS, with the alias of their object). The join conditions are stored in a cluster
+ * (RSQRDB) that SQL cannot read, so the join keys are not listed: the joined objects and the fields are.
+ * RSQTOBJ-TTYPE is shown as it is stored; a blank type is an InfoObject.
+ */
+export async function readInfoSet(client: BwClient, name: string): Promise<string> {
+  const pattern = name.includes('*');
+  const where = pattern ? `infoset LIKE '${toLike(name)}'` : `infoset = '${sqlLiteral(name.trim().toUpperCase())}'`;
+  const rows = await queryTable(
+    client,
+    `SELECT infoset, objvers, owner, infoarea, tstpnm, timestmp FROM rsqiset WHERE ${where}`,
+    5000,
+  );
+  const heads = headsBy(rows, (r) => r.INFOSET);
+  if (heads.size === 0) {
+    return `No InfoSet ${pattern ? 'matches' : 'is named'} ${name.toUpperCase()} (RSQISET).`;
+  }
+  const names = [...heads.keys()];
+  const texts = await readTexts(client, 'rsqisett', 'infoset', names);
+
+  if (pattern || heads.size > 1) {
+    const out = [`InfoSets matching ${name.toUpperCase()}: ${heads.size} (${versionCounts(heads.values())})`, ''];
+    const sorted = [...heads.values()].sort((a, b) => rank(a.OBJVERS) - rank(b.OBJVERS) || a.INFOSET.localeCompare(b.INFOSET));
+    for (const h of sorted) {
+      const text = texts.get(h.INFOSET);
+      const bits = [VERSION_LABEL[h.OBJVERS] ?? h.OBJVERS, h.OWNER === 'SAP' ? 'SAP content' : ''].filter(Boolean);
+      out.push(`  ${h.INFOSET}${text ? ` — ${text}` : ''}  [${bits.join(', ')}]`);
+    }
+    out.push('', 'Read one with object_type="ISET" and its name.');
+    return out.join('\n');
+  }
+
+  const head = [...heads.values()][0];
+  const is = sqlLiteral(head.INFOSET);
+  const v = sqlLiteral(head.OBJVERS);
+  const objects = await queryTable(
+    client,
+    `SELECT talias, tname, ttype, outerflag FROM rsqtobj WHERE infoset = '${is}' AND objvers = '${v}'`,
+    500,
+  );
+  const fields = await queryTable(
+    client,
+    `SELECT falias, talias, fname, ftype, refalias, keyflag FROM rsqfobj WHERE infoset = '${is}' AND objvers = '${v}'`,
+    5000,
+  );
+
+  const out: string[] = [];
+  out.push(`InfoSet: ${head.INFOSET}`);
+  out.push('Source: metadata tables (RSQISET, RSQTOBJ, RSQFOBJ)');
+  const text = texts.get(head.INFOSET);
+  if (text) out.push(`Description:  ${text}`);
+  out.push(`InfoArea:     ${head.INFOAREA || '(none)'}`);
+  out.push(...versionLine(head));
+  out.push(`Last changed: ${formatStamp(head.TIMESTMP) || '?'} by ${head.TSTPNM || '(unknown)'}`);
+  out.push(...inactiveNote(head));
+
+  out.push('');
+  out.push(`── Joined objects (${objects.length}) ──`);
+  for (const o of objects.sort((a, b) => a.TALIAS.localeCompare(b.TALIAS))) {
+    out.push(`  ${o.TALIAS}  ${o.TNAME}  type ${o.TTYPE || 'InfoObject'}${o.OUTERFLAG ? '  outer join' : ''}`);
+  }
+  if (objects.length === 0) out.push('  (none)');
+
+  out.push('');
+  out.push(`── Fields (${fields.length}) ──`);
+  for (const f of fields.sort((a, b) => (a.TALIAS || '~').localeCompare(b.TALIAS || '~') || a.FALIAS.localeCompare(b.FALIAS, undefined, { numeric: true }))) {
+    out.push(`  ${f.FALIAS} | ${f.TALIAS || '-'} | ${f.FNAME} | ${f.FTYPE || '-'} | ${f.KEYFLAG ? 'key' : '-'}${f.REFALIAS ? ` | ref ${f.REFALIAS}` : ''}`);
+  }
+  if (fields.length === 0) out.push('  (none)');
+  return out.join('\n');
+}

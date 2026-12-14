@@ -5450,6 +5450,7 @@ const TOOL_DEFINITIONS = [
         'AMDP source of the routines in the generated class of a transformation (BW/4HANA AMDP SQLScript, or ABAP) as JSON; ' +
         'ANPR analysis process (nodes, field rules, routine code; "Z*" lists them); ' +
         'ISIP InfoPackage (a DataSource name lists its InfoPackages); ' +
+        'ISET InfoSet (joined objects and fields; "*" lists them); ' +
         '3.x data flow (classic only; "*" lists them with their version): UPDR update rules, ISTS transfer ' +
         'rules, ISFS 3.x DataSources, ISTD 3.x InfoSources; ' +
         'RSPC process chain definition; RSPCLOG chain runs; ' +

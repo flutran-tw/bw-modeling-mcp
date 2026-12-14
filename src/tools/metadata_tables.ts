@@ -28,7 +28,7 @@ import { readQueryMasterDataUsage } from './metadata_query_usage.js';
 import { readAnalysisProcess } from './metadata_apd.js';
 import { readInfoPackage } from './metadata_infopackage.js';
 import { readAmdpSource } from './metadata_amdp.js';
-import { readUpdateRules, readTransferRules, readDataSource3x, readInfoSource3x } from './metadata_3x.js';
+import { readUpdateRules, readTransferRules, readDataSource3x, readInfoSource3x, readInfoSet } from './metadata_3x.js';
 
 /**
  * Read BW object definitions straight from their metadata tables, through the ADT
@@ -1274,7 +1274,7 @@ async function readProcessChain(client: BwClient, chainName: string): Promise<st
 
 // ── Dispatcher ──────────────────────────────────────────────────────────────
 
-const SUPPORTED = ['TRFN', 'DTPA', 'ADSO', 'ODSO', 'CUBE', 'MPRO', 'RSPC', 'PLSE', 'PLSQ', 'PLCR', 'PLDS', 'RSPCLOG', 'ANPR', 'ISIP', 'UPDR', 'ISTS', 'ISFS', 'ISTD', 'RECORDS', 'QUSE', 'AMDP'];
+const SUPPORTED = ['TRFN', 'DTPA', 'ADSO', 'ODSO', 'CUBE', 'MPRO', 'RSPC', 'PLSE', 'PLSQ', 'PLCR', 'PLDS', 'RSPCLOG', 'ANPR', 'ISIP', 'UPDR', 'ISTS', 'ISFS', 'ISTD', 'ISET', 'RECORDS', 'QUSE', 'AMDP'];
 
 /**
  * Width of the key column each type is looked up by. A name wider than its column does not
@@ -1308,6 +1308,7 @@ const NAME_WIDTHS: Record<string, number> = {
   ISTS: 30,
   ISFS: 30,
   ISTD: 30,
+  ISET: 30,
   ISMD: 30,
   ISCS: 30,
   QUSE: 30,
@@ -1380,6 +1381,8 @@ export async function bwReadMetadataTables(
       return readTransferRules(client, objectName.trim());
     case 'ISFS':
       return readDataSource3x(client, objectName.trim());
+    case 'ISET':
+      return readInfoSet(client, objectName.trim());
     case 'ISTD':
     case 'ISMD':
     case 'ISCS':
