@@ -23,8 +23,18 @@ import type { BwClient } from './bw-client.js';
 import { currentClient } from './request-context.js';
 import { ensurePlatform } from './platform.js';
 
-/** Where the handler is mounted. Overridable for a customer who mounts it elsewhere. */
-export const HELPER_PATH = process.env.BW_HELPER_PATH?.trim() || '/sap/bc/zbwmcp';
+/**
+ * Where the helper is mounted, in the order they are tried. The current bundle is an ADT REST resource under
+ * /sap/bw/modeling, which the REST framework serves over HTTPS and over RFC alike; the ICF handler of the earlier,
+ * HTTPS-only bundle is still found on a system that has it. BW_HELPER_PATH pins one path for a customer who mounts it elsewhere.
+ */
+const OVERRIDE = process.env.BW_HELPER_PATH?.trim();
+export const HELPER_PATHS: string[] = OVERRIDE ? [OVERRIDE] : ['/sap/bw/modeling/zbwmcp', '/sap/bc/zbwmcp'];
+/** The preferred path: what is reported when no helper was found. */
+export const HELPER_PATH = HELPER_PATHS[0];
+let detectedPath: string | undefined;
+/** The path the helper answered on, once detected; else the preferred one. */
+export const helperPath = (): string => detectedPath ?? HELPER_PATH;
 
 /** Probing must not stall a read that works fine without the helper. */
 const PROBE_TIMEOUT_MS = 5000;
@@ -120,14 +130,31 @@ function notInstalled(detail: string): HelperProfile {
 }
 
 /**
+ * Ask each mount point in turn what it is; the first one that answers as this helper wins.
+ * Reports the failure of the preferred path when none does.
+ */
+async function detect(client: BwClient): Promise<HelperProfile> {
+  let first: HelperProfile | undefined;
+  for (const path of HELPER_PATHS) {
+    const profile = await detectAt(client, path);
+    if (profile.installed) {
+      detectedPath = path;
+      return profile;
+    }
+    first ??= profile;
+  }
+  return first ?? notInstalled('no helper path configured');
+}
+
+/**
  * Ask the endpoint what it is. A missing handler answers HTTP 404 from the ICF, an inactive
  * one 403, and neither is an error worth surfacing — the helper is optional, so every failure
  * means the same thing to the caller: carry on without it.
  */
-async function detect(client: BwClient): Promise<HelperProfile> {
+async function detectAt(client: BwClient, path: string): Promise<HelperProfile> {
   let body: string;
   try {
-    body = (await helperSession(client).rawGet(HELPER_PATH, { Accept: 'application/json' })).body;
+    body = (await helperSession(client).rawGet(path, { Accept: 'application/json' })).body;
   } catch (e) {
     return notInstalled(`not installed (${String((e as Error).message).split('\n')[0]})`);
   }
@@ -206,7 +233,7 @@ export async function fetchDtpFilter(client: BwClient, dtpName: string): Promise
   const profile = await ensureHelper(client);
   if (!profile.installed || !profile.capabilities.has('dtp_filter')) return { kind: 'absent' };
 
-  const url = `${HELPER_PATH}?dtp=${encodeURIComponent(dtpName)}`;
+  const url = `${helperPath()}?dtp=${encodeURIComponent(dtpName)}`;
   const run = async (): Promise<DtpFilter> =>
     JSON.parse((await helperSession(client).rawGet(url, { Accept: 'application/json' })).body) as DtpFilter;
 

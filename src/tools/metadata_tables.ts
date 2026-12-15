@@ -1,5 +1,5 @@
 import { BwClient, MEDIA_TYPES, bwSeg } from '../bw-client.js';
-import { fetchDtpFilter, HELPER_PATH, type DtpFilter } from '../helper.js';
+import { fetchDtpFilter, helperPath, type DtpFilter } from '../helper.js';
 import {
   queryTable,
   sqlLiteral,
@@ -566,7 +566,7 @@ async function readDtp(client: BwClient, dtpName: string): Promise<string> {
     if (filter.kind === 'failed') {
       // Installed and did not answer is a different situation from not installed, and the
       // note below would otherwise describe it wrongly.
-      out.push(`The helper endpoint ${HELPER_PATH} is installed but did not answer for this`);
+      out.push(`The helper endpoint ${helperPath()} is installed but did not answer for this`);
       out.push(`object: ${filter.reason}`);
       out.push('');
     }
@@ -621,7 +621,7 @@ function renderDtpFilter(f: DtpFilter): string[] {
   out.push(`  Package size:   min ${f.min_size}, max ${f.max_size}`);
   out.push(`  Semantic group: ${f.semantic_groups.length ? JSON.stringify(f.semantic_groups) : 'none'}`);
   out.push('');
-  out.push(`Filter source: helper endpoint ${HELPER_PATH} (the metadata tables cannot answer this)`);
+  out.push(`Filter source: helper endpoint ${helperPath()} (the metadata tables cannot answer this)`);
 
   return out;
 }
