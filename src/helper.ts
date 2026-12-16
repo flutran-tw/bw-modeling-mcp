@@ -125,6 +125,21 @@ export function helperSession(client: BwClient): BwClient {
   return own;
 }
 
+/**
+ * Drop the helper session after a failed call, so the next call logs on afresh. A short dump in the helper ends
+ * the session on the server, and over RFC the gateway closes the RFC connection behind it: a client that kept the
+ * session would have every later call refused (HTTP 401 "no valid session"), one broken DTP failing all the rest.
+ */
+function resetHelperSession(): void {
+  const request = currentClient();
+  if (request) requestSessions.delete(request);
+  else session = undefined;
+}
+
+/** An ABAP runtime error (short dump): it happens again on every call for this DTP, so it is not retried. */
+const isShortDump = (message: string): boolean =>
+  /\b(UNCAUGHT_EXCEPTION|RFC_ABAP_RUNTIME_FAILURE|[A-Z]+_[A-Z_]*EXCEPTION|SYSTEM_ABAP_ACCESS_DENIED)\b|short dump|runtime error/i.test(message);
+
 function notInstalled(detail: string): HelperProfile {
   return { installed: false, capabilities: new Set(), detail };
 }
@@ -245,8 +260,12 @@ export async function fetchDtpFilter(client: BwClient, dtpName: string): Promise
       // The first call on this session lands right behind the table reads that got us here,
       // and on a classic release that timing is enough for it to be refused once — the same
       // cold-session effect the DataPreview reads retry for. The request is a plain read, so
-      // a second attempt is safe; a genuine 404 is re-thrown to the handler below.
-      if (/HTTP 404/.test(String((first as Error).message))) throw first;
+      // a second attempt, on a new session, is safe. A genuine 404 is re-thrown to the handler
+      // below, and so is a short dump: it would only dump again.
+      const message = String((first as Error).message);
+      if (/HTTP 404/.test(message)) throw first;
+      resetHelperSession();
+      if (isShortDump(message)) throw first;
       parsed = await run();
     }
     return parsed.found ? { kind: 'ok', filter: parsed } : { kind: 'absent' };
@@ -255,6 +274,7 @@ export async function fetchDtpFilter(client: BwClient, dtpName: string): Promise
     // An unknown DTP is not a fault of the endpoint, and the caller already knows the object
     // from the table read that got it here.
     if (/HTTP 404/.test(message)) return { kind: 'absent' };
+    resetHelperSession();
     process.stderr.write(`[bw-modeling-mcp] helper endpoint did not answer for ${dtpName}: ${message}\n`);
     return { kind: 'failed', reason: message };
   }

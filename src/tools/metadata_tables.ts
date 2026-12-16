@@ -590,14 +590,41 @@ async function readDtp(client: BwClient, dtpName: string): Promise<string> {
  * a load selected what it selected, which is the whole reason this section exists — a
  * request's selection values show the result, never the rule that produced them.
  */
+/** Only an interval option uses HIGH; for the others it is initial (blank, or zeros for a date or number). */
+const INTERVAL_OPTIONS = new Set(['BT', 'NB']);
+
+/**
+ * The fields of the semantic group, in key order. The helper returns RSBK_TX_FIELDS_KEYFL as it is: one entry per
+ * segment, its fields in `t_fields` with `fieldname` and `keyflag` ('X' = part of the group).
+ */
+export function semanticGroupFields(groups: unknown[]): string[] {
+  const names: string[] = [];
+  for (const g of groups ?? []) {
+    const fields = (g as { t_fields?: unknown[] })?.t_fields;
+    const rows = Array.isArray(fields) ? fields : [g];
+    const ordered = [...rows].sort((a, b) => Number((a as { position?: number })?.position ?? 0) - Number((b as { position?: number })?.position ?? 0));
+    for (const r of ordered) {
+      const row = r as { fieldname?: unknown; keyflag?: unknown };
+      if (typeof row?.fieldname !== 'string' || !row.fieldname.trim()) continue;
+      if (row.keyflag !== undefined && String(row.keyflag).trim() !== 'X') continue;
+      if (!names.includes(row.fieldname.trim())) names.push(row.fieldname.trim());
+    }
+  }
+  return names;
+}
+
 function renderDtpFilter(f: DtpFilter): string[] {
   const out: string[] = ['── Filter ──'];
 
-  if (!f.selections.length && !f.dynamic.length) {
+  // From helper 2.1.0: BW could not build the filter of this DTP (e.g. its transformation is not active). Not
+  // the same as a DTP without a filter, which is why it is said in its own words.
+  const unreadable = f.message?.trim().replace(/^filter not readable:\s*/i, '');
+  if (unreadable) out.push(`  Filter not readable: ${unreadable}`);
+  else if (!f.selections.length && !f.dynamic.length) {
     out.push('  no filter set');
   }
   for (const s of f.selections) {
-    const range = s.high ? `${s.low} .. ${s.high}` : s.low;
+    const range = INTERVAL_OPTIONS.has(s.option) ? `${s.low} .. ${s.high}` : s.low;
     out.push(`  ${s.field.padEnd(22)} ${s.sign} ${s.option} ${range}`);
   }
   for (const d of f.dynamic) {
@@ -619,7 +646,8 @@ function renderDtpFilter(f: DtpFilter): string[] {
 
   out.push('');
   out.push(`  Package size:   min ${f.min_size}, max ${f.max_size}`);
-  out.push(`  Semantic group: ${f.semantic_groups.length ? JSON.stringify(f.semantic_groups) : 'none'}`);
+  const grouped = semanticGroupFields(f.semantic_groups);
+  out.push(`  Semantic group: ${grouped.length ? grouped.join(', ') : 'none'}`);
   out.push('');
   out.push(`Filter source: helper endpoint ${helperPath()} (the metadata tables cannot answer this)`);
 
