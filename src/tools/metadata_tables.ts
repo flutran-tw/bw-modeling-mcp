@@ -298,6 +298,22 @@ async function readTransformation(client: BwClient, tranId: string): Promise<str
     }
   }
 
+  // Formula rules have no source in RSAABAP: the formula builder keeps their text in
+  // RSFOBUEV000.FORMULA, keyed by FORMID = the CODEID of their RSTRANSTEPROUT row (KIND FORMULA).
+  const formulaIds = routines.filter((r) => r.KIND === 'FORMULA' && r.CODEID && !codeOf.get(r.CODEID)?.trim()).map((r) => r.CODEID);
+  if (formulaIds.length) {
+    try {
+      const formulas = await queryTable(
+        client,
+        `SELECT formid, formula FROM rsfobuev000 WHERE objvers = 'A' AND formid IN (${formulaIds.map((id) => `'${sqlLiteral(id)}'`).join(', ')})`,
+        formulaIds.length,
+      );
+      for (const f of formulas) if (f.FORMULA?.trim()) codeOf.set(f.FORMID, f.FORMULA);
+    } catch (err) {
+      process.stderr.write(`[metadata_tables] RSFOBUEV000 not read for ${tranId}: ${String((err as Error).message).split('\n')[0]}\n`);
+    }
+  }
+
   /**
    * Fields belonging to one rule, by side: PARAMTYPE 0 is inbound, 1 is outbound.
    * RSTRANSTEPMAP would give the same answer via segment/position pairs, but only for

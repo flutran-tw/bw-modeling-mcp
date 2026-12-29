@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.3.0~franzz2] - 2026-12-29
+
+- `bw_find` operation=metadata_tables `TRFN` now prints the text of formula rules. Formula steps have a row in RSTRANSTEPROUT (KIND `FORMULA`) but no source in RSAABAP: the formula builder keeps the text in RSFOBUEV000.FORMULA, keyed by FORMID = that CODEID. They are listed in the Routines section as `FORMULA (rule n, step m, code id …)`. Read-only; a release without the table logs it and carries on.
+- Upstream touch point, to re-check on each merge: the RSFOBUEV000 block after the RSTRANSTEPSCRIPT loop in `readTransformation` (`src/tools/metadata_tables.ts`).
+
 ## [2.3.0~franzz1] - 2026-12-09
 
 - Merge upstream v2.3.0 into bw-migration (query conditions, reusable filters/structures/key figures, key figure folders, `bw_copy_query_component`, `bw_generate_query`, runtime properties, key figure type change, `fast-xml-parser` 4.x to 5.12.1).
