@@ -237,7 +237,7 @@ src/
 └── tools/
     ├── activation.ts     # bw_activate, bw_check, bw_unlock
     ├── adso.ts           # bw_get_adso, bw_create_adso, bw_update_adso
-    ├── adso_data.ts      # bw_set_adso_planning_mode, bw_delete_adso_data_selective — BW/4HANA
+    ├── adso_data.ts      # bw_set_adso_planning_mode, bw_delete_adso_data_all, bw_delete_adso_data_selective — BW/4HANA
     │                     # manage API for the runtime state and the data of an aDSO
     ├── adso_structure.ts # update_structure of bw_update_adso — indexes, hash key, field groups,
     │                     # plain-field changes and the rules that carry existing data; no I/O
@@ -350,6 +350,9 @@ src/
     │                         # (create/update support ADSOACT and ADSOREM inline variants;
     │                         # ABAP and PLSWITCHL/PLSWITCHP are added in place)
     ├── processvariant.ts # bw_get_process_variant — generic variant detail reader for all 93 process types
+    ├── program_variant.ts # bw_get_program_variant — values of an ABAP report variant, decoded from the
+    │                      # compressed data clusters in VARI (values and catalogue) through DataPreview;
+    │                      # also feeds the program steps of both process chain readers
     ├── push.ts           # bw_push_data, bw_get_push_schema
     ├── query.ts          # bw_get_query — full query definition parser (variables, layout, CKFs, RKFs, exceptions);
     │                     # bw_create_query — create empty or as a full copy (copy_from)
@@ -383,7 +386,8 @@ src/
     ├── search.ts         # bw_search, bw_xref
     ├── system_profile.ts # bw_system_profile — platform, published endpoint groups and the two
     │                     # preconditions (Accept-header handling, ADT DataPreview access)
-    ├── transport.ts      # bw_create_transport_task — add a task to a workbench transport
+    ├── transport.ts      # bw_create_transport_task, bw_move_transport_objects,
+    │                     # bw_reassign_transport_task — ADT transport organizer
     ├── variable.ts       # bw_create_variable — create a reusable Variable (ELEM) via comp/enq +
     │                     # /variable/<name>/a
     └── transformation.ts # bw_get_transformation, bw_create_transformation,
@@ -501,6 +505,7 @@ BPC Business Process Flows use the services of the BPC web client, not `/sap/bw/
 | Move objects | `POST /sap/bw/modeling/move_requests` |
 | BW Transport | `/sap/bw/modeling/cto` |
 | Change package (CTO write) | `POST /sap/bw/modeling/cto/write?package=...&corrnum=...&simulate=false` |
+| Transport organizer (ADT) | `POST /sap/bc/adt/cts/transportrequests/{request}/tasks`, `POST …/{task}/moveobjects`, `POST …/{task}/reassign` |
 | Jobs | `/sap/bw/modeling/jobs` |
 | BW Content (install) | `/sap/bw/modeling/bwcontent/installation` |
 | Component Refactor | `/sap/bw/modeling/comprefactor` |
@@ -575,7 +580,8 @@ server's own to end, so the logoff is skipped there.
 | Activate loaded data (DSO request activation) | `POST /sap/bc/http/sap/bw4/v1/manage/requests/{tsn}/{storage}/activate` |
 | aDSO runtime state (planning mode) | `GET /sap/bc/http/sap/bw4/v1/manage/datastores/{adso}` |
 | Switch an aDSO between planning and loading | `POST /sap/bc/http/sap/bw4/v1/manage/datastores/{adso}/switchplanningmode` |
-| Selective deletion of aDSO data (simulate or delete) | `POST /sap/bc/http/sap/bw4/v1/manage/datastores/{adso}/deletedata` |
+| Selective deletion of aDSO data (simulate or delete) | `POST /sap/bc/http/sap/bw4/v1/manage/datastores/{adso}/deletedata` with `operation` 2 |
+| Empty an aDSO (all tables and requests) | `POST /sap/bc/http/sap/bw4/v1/manage/datastores/{adso}/deletedata` with `operation` 1 |
 | Status domain texts | `GET /sap/bc/http/sap/bw4/v1/system/domains/{domain}/texts` |
 
 ### Repository & Search Endpoints
@@ -598,7 +604,7 @@ server's own to end, so the logoff is skipped there.
 | Purpose | Endpoint |
 |---|---|
 | Component value validator | `/sap/bw/modeling/comp/validator` (RKF restriction value → internal key) |
-| Hierarchy as the query editor reads it | `/sap/bw/modeling/comp/hierarchy?characteristic=…&hierarchy=…&iprov=…&members=true` (text node or value, internal and external key — node restrictions in query structures) |
+| Hierarchy as the query editor reads it | `/sap/bw/modeling/comp/hierarchy?characteristic=…&hierarchy=…&iprov=…&members=true` (text node, value with its subtree or value alone, internal and external key — node restrictions in query structures) |
 | InfoObjects | `/sap/bw/modeling/is/values/infoobject` |
 | InfoProviders | `/sap/bw/modeling/is/values/infoprovider` |
 | DataSources | `/sap/bw/modeling/is/values/datasources` |

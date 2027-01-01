@@ -87,7 +87,7 @@ import {
   UpdateVariableArgs,
 } from './tools/elem_write.js';
 import { bwListContents } from './tools/repository.js';
-import { bwListSourceSystems, bwListDatasources, bwGetSourceSystem, bwGetDatasource, bwPreviewDatasource, bwListRemoteEntities, bwCreateDatasource, bwChangeDatasourceDelta, bwSetDatasourceFields } from './tools/datasource.js';
+import { bwListSourceSystems, bwListDatasources, bwGetSourceSystem, bwGetDatasource, bwPreviewDatasource, bwListRemoteEntities, bwCreateDatasource, bwChangeDatasourceDelta, bwSetDatasourceFields, bwReplicateDatasource } from './tools/datasource.js';
 import { bwGetDataflow } from './tools/dataflow.js';
 import { bwQueryStatistics } from './tools/query_statistics.js';
 import { bwListAfoWorkbooks, bwGetAfoWorkbook } from './tools/afo_workbooks.js';
@@ -97,6 +97,7 @@ import { bwGetRoles, bwGetQueryRoles, bwSetQueryRoles, bwGetRoleQueries } from '
 import { bwGetKeyFigureFolders, bwUpdateKeyFigureFolders, type UpdateKeyFigureFoldersArgs } from './tools/component_folders.js';
 import { bwGetProcessChain } from './tools/processchain.js';
 import { bwGetProcessVariant } from './tools/processvariant.js';
+import { bwGetProgramVariant } from './tools/program_variant.js';
 import {
   bwListRequests,
   bwGetRequest,
@@ -106,6 +107,7 @@ import {
 } from './tools/request_monitor.js';
 import {
   bwSetAdsoPlanningMode,
+  bwDeleteAdsoDataAll,
   bwDeleteAdsoDataSelective,
   type PlanningMode,
   type SelectiveDeletionCondition,
@@ -152,7 +154,7 @@ import { bwCreatePlanningFilter, bwUpdatePlanningFilter, type CreatePlanningFilt
 import { bwListProcessChainRuns, bwGetProcessChainRunDetail, bwListProcessChainLastStatus } from './tools/process_chain_monitor.js';
 import { bwCreateProcessChain, bwUpdateProcessChain, bwActivateProcessChain, bwAddProcessChainErrorLinks, bwSwapProcessChainDtp, bwAppendProcessChainDtp, bwAddProcessChainProgram, bwAddProcessChainDecision, bwAddProcessChainPlanningSwitch, bwAddProcessChainEdge, bwRemoveProcessChainEdge, bwRemoveProcessChainStep, bwCreateDecisionVariant, CreateProcessChainParams, UpdateProcessChainParams, EdgeDef, EdgeStatus, TriggerEventConfig } from './tools/processchain_write.js';
 import { bwStartProcessChain, bwRestartProcessChainStep, MAX_WAIT_SECONDS } from './tools/process_chain_run.js';
-import { bwCreateTransportTask } from './tools/transport.js';
+import { bwCreateTransportTask, bwMoveTransportObjects, bwReassignTransportTask, type TransportObjectRef } from './tools/transport.js';
 import { bwListBpfTemplates, bwListBpfTemplateVersions, bwGetBpfTemplate, bwGetBpfReportVariables, bwListBpfWebApplications } from './tools/bpf.js';
 import {
   bwCreateBpfTemplate, bwCopyBpfTemplate, bwNewBpfTemplateVersion, bwEditBpfTemplate, bwUpdateBpfTemplate, bwValidateBpfTemplate,
@@ -355,9 +357,10 @@ const RKF_RESTRICTION_ITEM = {
           high_offset: { type: 'integer', description: 'Offset added to high_variable.' },
           node_type: {
             type: 'string',
-            enum: ['text', 'value'],
+            enum: ['text', 'subtree', 'value'],
             description:
-              'With hierarchy: which node is meant when the hierarchy holds a text node and a characteristic value of the same name.',
+              'With hierarchy: which node is meant when several carry the name — "text" for a text node, "subtree" for a ' +
+              'characteristic value with the nodes below it, "value" for the characteristic value alone.',
           },
         },
       },
@@ -420,10 +423,23 @@ const MEMBER_RESTRICTION_ITEM = {
       type: 'string',
       description:
         'Hierarchy of the characteristic (e.g. "HIERARCHY_NAME"). When set, each value is a ' +
-        'node of that hierarchy, restricting to the node and everything below it: a text node ' +
-        'by its name, or a characteristic value in the tree by its external or internal key. ' +
-        'Intervals and exclusions are not available for nodes. Version and key date stay blank. ' +
-        'Also the hierarchy node_variable selects nodes of.',
+        'node of that hierarchy: a text node by its name, or a characteristic value in the tree by its ' +
+        'external or internal key. A text node restricts to everything below it; a characteristic value ' +
+        'with nodes below it needs node_type "subtree" (with them) or "value" (the value alone). ' +
+        'Intervals and exclusions are not available for nodes. Also the hierarchy node_variable selects nodes of.',
+    },
+    hierarchy_version: {
+      type: 'string',
+      description:
+        'With hierarchy: the hierarchy version the nodes are taken from. Omitted, the restriction follows the ' +
+        'version the query runs with.',
+    },
+    hierarchy_date: {
+      type: 'string',
+      description:
+        'With hierarchy: key date the hierarchy is read on (YYYYMMDD or YYYY-MM-DD). Omitted, the restriction ' +
+        'follows the key date of the query. Needed for a hierarchy that is valid for a period only: without it ' +
+        'such a hierarchy is not found.',
     },
     node_variable: {
       type: 'string',
@@ -494,11 +510,12 @@ const MEMBER_RESTRICTION_ITEM = {
           },
           node_type: {
             type: 'string',
-            enum: ['text', 'value'],
+            enum: ['text', 'subtree', 'value'],
             description:
-              'Only with hierarchy: which node is meant when the hierarchy holds a text node and a ' +
-              'characteristic value of the same name — "text" for the text node, "value" for the ' +
-              'characteristic value in the tree. Without it such a name is refused with both listed.',
+              'Only with hierarchy: which node is meant when several carry the same name — "text" for the ' +
+              'text node, "subtree" for a characteristic value with all nodes below it, "value" for the ' +
+              'characteristic value alone. A characteristic value with nodes below it is always both of the ' +
+              'latter. Without node_type such a name is refused with the candidates listed.',
           },
           description: {
             type: 'string',
@@ -791,6 +808,18 @@ const TOOL_DEFINITIONS = [
             type: 'string',
             description:
               'Optional TLOGO filter to restrict results to one object type. Common values: ADSO (aDSO), ELEM (BEx/BW query), TRFN (transformation), DTPA (DTP), IOBJ (InfoObject), TRCS (InfoSource), HCPR (CompositeProvider), RSDS (DataSource), AREA (InfoArea), RSPC (process chain). Leave empty to search all types.',
+          },
+          changed_from: {
+            type: 'string',
+            description:
+              'Only objects last changed on or after this date or timestamp (ISO, UTC), e.g. "2026-01-31" or "2026-01-31T08:00:00Z". ' +
+              'BW/4HANA returns transformations (TRFN) and DTPs (DTPA) whatever their change date.',
+          },
+          changed_to: {
+            type: 'string',
+            description:
+              'Only objects last changed on or before this date or timestamp (ISO, UTC); a date includes the whole day. ' +
+              'BW/4HANA returns transformations (TRFN) and DTPs (DTPA) whatever their change date.',
           },
         },
         required: ['search_term'],
@@ -2191,20 +2220,27 @@ const TOOL_DEFINITIONS = [
         'Sequence: lock (with /m) → DELETE → unlock. No activation needed — deletion is immediate. ' +
         'Queries (object_type "query", alias "elem") use a dedicated delete sequence; deleting a query ' +
         'does NOT delete the reusable components (variables, CKFs, RKFs) it references — only the query itself. ' +
+        'BW keeps the object directory entry of a deleted query (TADIR, R3TR ELEM), as it does for a delete in the ' +
+        'modeling tools; where it matters, it is removed in transaction SE03. ' +
         'A variable is deleted with object_type "variable"; a variable named under "query" or "elem" is recognised and deleted the same way. ' +
         'Planning sequences ("plsq"), planning filters ("filter") and conversion types ("ctrt", "uomt") are ' +
         'deleted on their active path; a filter still used by a sequence is refused with the sequence named. ' +
+        'A DataSource (object_type "rsds") is deleted together with its source_system. ' +
         'Dependency note: delete aDSOs before their InfoObjects, not the other way around.',
       inputSchema: {
         type: 'object',
         properties: {
           object_type: {
             type: 'string',
-            description: 'BW object type: adso, iobj, trfn, dtpa, query (alias elem), variable, etc.',
+            description: 'BW object type: adso, iobj, trfn, dtpa, rsds, query (alias elem), variable, etc.',
           },
           object_name: {
             type: 'string',
             description: 'Technical object name (e.g. "OBJECT_NAME").',
+          },
+          source_system: {
+            type: 'string',
+            description: 'Source system of the DataSource (e.g. "LSYS_NAME"). Required for object_type "rsds" only.',
           },
         },
         required: ['object_type', 'object_name'],
@@ -2454,7 +2490,8 @@ const TOOL_DEFINITIONS = [
         'step dependencies (edges) with branch conditions for DECISION nodes, ' +
         'and inline variant details. ' +
         'By default (include_variant_details=true), automatically fetches and embeds the full ' +
-        'variant configuration for each step that has detail available. ' +
+        'variant configuration for each step that has detail available, and for a program step with a report variant ' +
+        'the values stored in that variant (as bw_get_program_variant reads them). ' +
         'Steps without variant detail (DTP_LOAD, OR, AND, EXOR, CHAIN) are shown without extra detail — ' +
         'for DTP_LOAD use bw_get_dtp, for CHAIN use bw_get_process_chain recursively. ' +
         'Set include_variant_details=false for a faster structural overview without variant detail. ' +
@@ -2506,6 +2543,37 @@ const TOOL_DEFINITIONS = [
           },
         },
         required: ['process_type', 'variant_name'],
+      },
+    },
+    {
+      name: 'bw_get_program_variant',
+      description:
+        'Read the values stored in an ABAP report variant (SE38 selection variant) — what a program step of a process chain actually runs with, ' +
+        'for example which object a deletion program empties and with which selection. ' +
+        'Returns every parameter with its value and every select-option with SIGN, OPTION, LOW and HIGH; ' +
+        'fields that take their value from a selection variable at runtime (a TVARVC variable with its current value, or a dynamic date calculation with its offsets) are marked, ' +
+        'as are protected and hidden fields. Empty fields are listed by name only. ' +
+        'Omit report_variant to list the variants of the program. System variants (CUS&..., SAP&...) are read from client 000. ' +
+        'Read-only, through the ADT DataPreview service; works on BW/4HANA and on classic BW. ' +
+        'A variant stored in a format this reader does not know is reported as unreadable instead of being shown with wrong values.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          program: {
+            type: 'string',
+            description: 'ABAP program / report name (e.g. "REPORT_NAME"). Case-insensitive.',
+          },
+          report_variant: {
+            type: 'string',
+            description: 'Variant name (e.g. "VARIANT_NAME"). Omit to list the variants of the program.',
+          },
+          format: {
+            type: 'string',
+            enum: ['text', 'raw'],
+            description: '"text" (default): readable summary, at most 50 rows per select-option. "raw": the decoded variant as JSON, every row.',
+          },
+        },
+        required: ['program'],
       },
     },
     {
@@ -2632,7 +2700,9 @@ const TOOL_DEFINITIONS = [
         'activation request is rolled back instead — a rollback also undoes every later ' +
         'activation and removes the load request underneath it. ' +
         'Use all_requests=true with target to clear a provider completely, which is the ' +
-        'regular case before an extraction-mode change. ' +
+        'regular case before an extraction-mode change. One call handles the latest 200 ' +
+        'requests at most and says so when more may be left; to empty an aDSO use ' +
+        'bw_delete_adso_data_all, which has no such limit. ' +
         'Asynchronous: a successful call starts the deletion; confirm with bw_list_requests. ' +
         'Returns which requests were rolled back and which were deleted.',
       inputSchema: {
@@ -2667,7 +2737,8 @@ const TOOL_DEFINITIONS = [
             type: 'boolean',
             description:
               'Delete every request of target in one run (default false): roll back the ' +
-              'activations, then delete what is left in the inbound queue.',
+              'activations, then delete what is left in the inbound queue. At most 200 ' +
+              'requests per call.',
           },
         },
         required: [],
@@ -2698,6 +2769,44 @@ const TOOL_DEFINITIONS = [
       },
     },
     {
+      name: 'bw_delete_adso_data_all',
+      description:
+        'Empty an aDSO completely: all rows of the inbound table, the active table and the ' +
+        'change log, and all its requests, in one run and for any number of requests ("delete ' +
+        'data from all tables" in the BW cockpit). ' +
+        'Without confirm=true it deletes nothing and returns a preview: the requests per ' +
+        'storage and the rows per table. Show the preview to the user before confirming; the ' +
+        'deletion cannot be undone. ' +
+        'Use it before a change that needs an empty aDSO, such as a key change. An aDSO in ' +
+        'planning mode has to be switched to loading first (bw_set_adso_planning_mode). For records by ' +
+        'condition use bw_delete_adso_data_selective, for single load requests ' +
+        'bw_delete_request. ' +
+        'Waits for the background job of BW, which takes a minute even for little data and ' +
+        'longer with thousands of requests, then reads back and reports whether anything is ' +
+        'left. If the call is cut off, the deletion goes on in BW and may not even have ' +
+        'started: wait two minutes and call again without confirm before repeating it.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          adso_name: {
+            type: 'string',
+            description: 'Technical name of the aDSO (e.g. "OBJECT_NAME").',
+          },
+          confirm: {
+            type: 'boolean',
+            description: 'true deletes; otherwise only a preview is returned (default false).',
+          },
+          delete_archive: {
+            type: 'boolean',
+            description:
+              'Also delete the data the aDSO has archived with a data archiving process ' +
+              '(default false). Data in the cold tier of the aDSO is deleted either way.',
+          },
+        },
+        required: ['adso_name'],
+      },
+    },
+    {
       name: 'bw_delete_adso_data_selective',
       description:
         'Selectively delete records from an aDSO by conditions on its ' +
@@ -2708,7 +2817,7 @@ const TOOL_DEFINITIONS = [
         'BW decides by aDSO type which tables the deletion covers (for a standard aDSO the ' +
         'active table only, for other types also the inbound table); the change log is not ' +
         'touched, and the requests stay in the request management. To remove whole load ' +
-        'requests, use bw_delete_request instead. ' +
+        'requests, use bw_delete_request instead; to empty the aDSO, bw_delete_adso_data_all. ' +
         'Returns the record count summed over all affected tables, with the BW messages that ' +
         'name each table and its count.',
       inputSchema: {
@@ -3165,7 +3274,8 @@ const TOOL_DEFINITIONS = [
       description:
         'Read the hierarchies of a characteristic. Without hierarchy_name: the hierarchies the characteristic ' +
         'has, with version, validity, levels and node count. With hierarchy_name: the tree — every node with its ' +
-        'type (text node or characteristic value), name, text and node id, indented by level. Use it to find the ' +
+        'type (text node or characteristic value), name, text and node id, indented by level, and under a ' +
+        'time-dependent hierarchy structure the validity of a node that is not valid for all time. Use it to find the ' +
         'node to filter on in bw_query_data, and to read a tree before changing it with bw_update_hierarchy.',
       inputSchema: {
         type: 'object',
@@ -3183,8 +3293,11 @@ const TOOL_DEFINITIONS = [
       description:
         'Create a hierarchy for a characteristic and activate it. The tree is passed nested: a text node ' +
         '{ "text_node": "NAME", "text": "...", "children": [...] } groups other nodes; a value node { "value": "..." } ' +
-        'is a value of the characteristic (it may have children too). Each node appears once. The characteristic ' +
-        'must have hierarchies switched on. Not time-dependent and not version-dependent hierarchies only.',
+        'is a value of the characteristic (it may have children too). A value is taken as given, blanks included. ' +
+        'Each node appears once. Where the hierarchy structure of the characteristic is time-dependent, a node takes ' +
+        '"date_from" and "date_to" (YYYY-MM-DD; default valid for all time) and may appear again for another period. ' +
+        'The characteristic must have hierarchies switched on. Not for hierarchies that are time-dependent as a ' +
+        'whole or version-dependent.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -3193,7 +3306,9 @@ const TOOL_DEFINITIONS = [
           description: { type: 'string', description: 'Description of the hierarchy (up to 60 characters).' },
           nodes: {
             type: 'array',
-            description: 'Top-level nodes of the tree, each { text_node, text?, children? } or { value, children? }.',
+            description:
+              'Top-level nodes of the tree, each { text_node, text?, children? } or { value, children? }; ' +
+              'date_from/date_to on a node under a time-dependent hierarchy structure.',
             items: { type: 'object' },
           },
           activate: { type: 'boolean', description: 'Activate after saving (default true); false keeps it as revised version.' },
@@ -3206,7 +3321,9 @@ const TOOL_DEFINITIONS = [
       description:
         'Change a hierarchy: its description and/or its tree, then activate it. The tree is replaced as a whole, ' +
         'not merged — read it with bw_get_hierarchy, change it, and pass the complete new tree in the same nested ' +
-        'form bw_create_hierarchy takes. The hierarchy keeps its id, so queries that use it keep working.',
+        'form bw_create_hierarchy takes, node validity (date_from, date_to) included where the hierarchy structure ' +
+        'is time-dependent. The hierarchy keeps its id, so queries that use it keep working. A change that fails ' +
+        'leaves the active version as it was.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -3321,8 +3438,9 @@ const TOOL_DEFINITIONS = [
         'Create a new BW Query (TLOGO ELEM) on an InfoProvider, in package $TMP unless package names another. ' +
         'Without copy_from the query is created empty and consistent (no rows, columns, or key figures yet). ' +
         'With copy_from the new query is created as a full copy of an existing query (layout, filter, ' +
-        'variables, key figures); the description parameter still applies to the copy, and infoprovider ' +
-        'may be omitted (it is derived from the source query). ' +
+        'variables, key figures); the description parameter still applies to the copy. A copy is always created ' +
+        'on the InfoProvider of the source query: infoprovider may be omitted, and another one is refused ' +
+        'before anything is created. The infoprovider in the result is read back from the created query. ' +
         'A copy takes over the texts of one language: when the logon language lacks element texts that the ' +
         'master language of the source has, the copy runs in the master language (copy_language, text_notes), ' +
         'and it is refused when each of the two languages lacks texts the other has.',
@@ -3337,7 +3455,7 @@ const TOOL_DEFINITIONS = [
             type: 'string',
             description:
               'Technical name of the InfoProvider the query is built on (e.g. "PROVIDER_NAME"). ' +
-              'Required unless copy_from is given, in which case it defaults to the source query\'s provider.',
+              'Required unless copy_from is given, in which case it is the source query\'s provider and no other is accepted.',
           },
           description: {
             type: 'string',
@@ -3894,10 +4012,11 @@ const TOOL_DEFINITIONS = [
                       },
                       node_type: {
                         type: 'string',
-                        enum: ['text', 'value'],
+                        enum: ['text', 'subtree', 'value'],
                         description:
-                          'With hierarchy: which node is meant when a text node and a characteristic value of ' +
-                          'the hierarchy carry the same name.',
+                          'With hierarchy: which node is meant when several carry the same name — "text" for a ' +
+                          'text node, "subtree" for a characteristic value with the nodes below it, "value" for ' +
+                          'the characteristic value alone.',
                       },
                       internal_value: {
                         type: 'string',
@@ -4295,7 +4414,19 @@ const TOOL_DEFINITIONS = [
                   additionalProperties: { type: 'string' },
                   description:
                     'Node renames for "switch_hierarchy", old node name to new node name, for nodes named ' +
-                    'differently in the new hierarchy. Nodes not listed keep their name.',
+                    'differently in the new hierarchy. Nodes not listed keep their name. A node keeps its kind ' +
+                    '(text node, characteristic value with its subtree or alone) where the new hierarchy has the name as that kind; a node ' +
+                    'that changes its kind is listed in node_kind_changed of the result, with a warning.',
+                },
+                hierarchy_version: {
+                  type: 'string',
+                  description: '"switch_hierarchy": hierarchy version of the switched restrictions. Omitted, they keep the one they have.',
+                },
+                hierarchy_date: {
+                  type: 'string',
+                  description:
+                    '"switch_hierarchy": key date of the switched restrictions (YYYYMMDD or YYYY-MM-DD), also the date ' +
+                    'the new hierarchy is checked on. Omitted, they keep the one they have.',
                 },
               },
               required: ['action'],
@@ -5279,7 +5410,7 @@ const TOOL_DEFINITIONS = [
           source_providers: {
             type: 'string',
             description:
-              'add_field only. Comma-separated part provider names or aliases (e.g. "PROVIDER_NAME" or "U1.ADSO.1") to restrict which inputs get a mapping. ' +
+              'add_field only. Comma-separated part provider names or aliases (e.g. "PROVIDER_NAME", "<package>::<view>" for a SAP HANA view, or "U1.ADSO.1") to restrict which inputs get a mapping. ' +
               'Omit to map the field in every part provider that contains it.',
           },
           provider_name: {
@@ -5738,20 +5869,22 @@ const TOOL_DEFINITIONS = [
     {
       name: 'bw_list_remote_entities',
       description:
-        'List the remote entities (HANA views / virtual tables) a source system exposes as a ' +
-        'DataSource basis — read-only discovery (the value help Eclipse shows on the DataSource ' +
-        'proposal page). Each entity\'s technical_name is exactly what binds into bw_create_datasource ' +
-        'as the HANA entity. Use this to find a valid hana_entity before creating a DataSource.',
+        'List what a source system offers as a DataSource basis — read-only discovery (the value help ' +
+        'the DataSource wizard shows). On a HANA source system (local schema, SDA, SDI): the remote ' +
+        'entities (HANA views / virtual tables); each technical_name binds into bw_create_datasource as ' +
+        'hana_entity. On an ODP source system: the ODPs of its context (e.g. "NAME$F" facts, "NAME$P" ' +
+        'attributes, "NAME$T" texts, "NAME$H" hierarchies), with semantics and description; each odp_name ' +
+        'binds into bw_create_datasource as odp_name. Other source system types are refused.',
       inputSchema: {
         type: 'object',
         properties: {
           source_system: {
             type: 'string',
-            description: 'Logical source system name (e.g. "LSYS_NAME"). A HANA/SDA/SDI source system.',
+            description: 'Logical source system name (e.g. "LSYS_NAME"). A HANA (local, SDA, SDI) or ODP source system.',
           },
           search_pattern: {
             type: 'string',
-            description: 'Wildcard pattern filtering on technicalName (default "*" for all).',
+            description: 'Wildcard pattern on the entity or ODP name (default "*" for all), e.g. "NAME*".',
           },
           result_size: {
             type: 'number',
@@ -5762,14 +5895,56 @@ const TOOL_DEFINITIONS = [
       },
     },
     {
+      name: 'bw_replicate_datasource',
+      description:
+        'Replicate an existing DataSource from its source object (the ODP or the HANA remote entity), as ' +
+        '"Update DataSource" / "Replicate Metadata" does in the modeling tools: fields the source added are ' +
+        'taken over (transferred), fields it dropped are removed, and changed types, keys and the delta ' +
+        'process follow the source. Fields that existed keep their transfer flag. The result lists the added, ' +
+        'removed and changed fields. With check_only nothing is changed — use it to find a DataSource that ' +
+        'lags behind its source. The DataSource is activated afterwards unless activate is false. ' +
+        'Transformations reading the DataSource need a rule for every new field afterwards ' +
+        '(bw_update_transformation).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          datasource_name: {
+            type: 'string',
+            description: 'Technical name of the DataSource (e.g. "DS_NAME").',
+          },
+          source_system: {
+            type: 'string',
+            description: 'Logical source system of the DataSource (e.g. "LSYS_NAME").',
+          },
+          check_only: {
+            type: 'boolean',
+            description: 'Only compare with the source and report the differences; change nothing (default false).',
+          },
+          activate: {
+            type: 'boolean',
+            description: 'Activate the DataSource after taking the changes over (default true).',
+          },
+          transport: {
+            type: 'string',
+            description: 'Transport request for a DataSource that is not a local object.',
+          },
+        },
+        required: ['datasource_name', 'source_system'],
+      },
+    },
+    {
       name: 'bw_create_datasource',
       description:
-        'Create a DataSource (RSDS) on top of a remote entity from the server\'s field proposal, ' +
-        'leaving it inactive. The server derives the complete field/segment structure from the ' +
-        'remote entity — no field, key, or partitioning editing is supported (v1). ' +
+        'Create a DataSource (RSDS) from the server\'s field proposal, leaving it inactive. The server ' +
+        'derives the complete field/segment structure from the source object. Two source system kinds: ' +
+        'a HANA source system (local schema, SDA, SDI) with a remote entity as hana_entity, or an ODP ' +
+        'source system (any context, e.g. BW, SAPI, ABAP_CDS) with an ODP as odp_name — the DataSource ' +
+        'type follows the ODP semantics (facts → transaction data, attributes → master data, texts, ' +
+        'hierarchies). The source object is looked up first: a missing ODP or an unsupported source ' +
+        'system type is refused before anything is created. ' +
         'Local objects only (Development-Class $TMP); no transport handling. ' +
-        'The HANA entity binds via the adapter externalObject attribute, not by name equality — ' +
-        'use bw_list_remote_entities to find a valid hana_entity. ' +
+        'The source object binds via the adapter externalObject attribute, not by name equality — ' +
+        'use bw_list_remote_entities to find it. ' +
         'After creation, activate separately with bw_activate (object_type "rsds", the same ' +
         'source_system, lock_handle "").',
       inputSchema: {
@@ -5781,7 +5956,7 @@ const TOOL_DEFINITIONS = [
           },
           source_system: {
             type: 'string',
-            description: 'Logical source system name (e.g. "LSYS_NAME"). A HANA/SDA/SDI source system.',
+            description: 'Logical source system name (e.g. "LSYS_NAME"). A HANA (local, SDA, SDI) or ODP source system.',
           },
           application_component: {
             type: 'string',
@@ -5791,11 +5966,17 @@ const TOOL_DEFINITIONS = [
             type: 'string',
             description: 'Remote entity technical name (technicalName from bw_list_remote_entities), bound as the ' +
               'adapter externalObject. Defaults to datasource_name as a convenience; set independently when they differ. ' +
-              'Case-sensitive — passed to the source as-is.',
+              'Case-sensitive — passed to the source as-is. HANA source systems only.',
+          },
+          odp_name: {
+            type: 'string',
+            description: 'ODP to base the DataSource on (odp_name from bw_list_remote_entities), with its ' +
+              'semantics suffix, e.g. "OBJECT_NAME$F". A name without suffix is accepted when exactly one ' +
+              'ODP carries it. Defaults to datasource_name. ODP source systems only.',
           },
           description: {
             type: 'string',
-            description: 'DataSource description (default: the hana_entity value).',
+            description: 'DataSource description (default: the ODP description, or the hana_entity value).',
           },
         },
         required: ['datasource_name', 'source_system', 'application_component'],
@@ -8579,6 +8760,66 @@ const TOOL_DEFINITIONS = [
       },
     },
     {
+      name: 'bw_move_transport_objects',
+      description:
+        'Move objects recorded on one transport task to a task of another request; the lock on each object moves along. ' +
+        'SAP does not move objects between two tasks of the same request. ' +
+        'All objects are moved or none. The objects themselves are not changed or activated. ' +
+        'To move a whole task under another request use bw_reassign_transport_task. ' +
+        'bw_list_changeable_transports with include_objects shows the tasks and what is recorded on them.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          source: {
+            type: 'string',
+            description: 'Task the objects are recorded on now (e.g. DEVK900123). A request only where the objects are recorded on the request itself.',
+          },
+          target: {
+            type: 'string',
+            description: 'Task of another request to move the objects to. Given a request, its modifiable task of the source task\'s owner is used, if there is exactly one.',
+          },
+          objects: {
+            type: 'array',
+            description: 'The objects to move. Either this or all_objects.',
+            items: {
+              type: 'object',
+              properties: {
+                type: { type: 'string', description: 'Object type as recorded, e.g. "ADSO", "TRFN", "DTPA", "CLAS".' },
+                name: { type: 'string', description: 'Object name as recorded (e.g. "OBJECT_NAME").' },
+                pgmid: { type: 'string', description: 'Program id, e.g. "R3TR" or "LIMU". Only needed when type and name are recorded under more than one.' },
+              },
+              required: ['type', 'name'],
+            },
+          },
+          all_objects: {
+            type: 'boolean',
+            description: 'true moves everything recorded on the source and leaves the empty task behind.',
+          },
+        },
+        required: ['source', 'target'],
+      },
+    },
+    {
+      name: 'bw_reassign_transport_task',
+      description:
+        'Reassign a task with everything recorded on it to another transport request. Task number, owner, objects and locks stay; only the request above it changes. ' +
+        'Task and target request must be modifiable. To move single objects use bw_move_transport_objects.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          task: {
+            type: 'string',
+            description: 'Task to reassign (e.g. DEVK900124).',
+          },
+          target_request: {
+            type: 'string',
+            description: 'Request the task is placed under (e.g. DEVK900130).',
+          },
+        },
+        required: ['task', 'target_request'],
+      },
+    },
+    {
       name: 'bw_list_bpf_templates',
       description:
         'List the BPC Business Process Flow templates of an environment: id, description, status (A released, E draft in editing), ' +
@@ -9078,11 +9319,10 @@ async function handleToolCall(
   const definition = TOOL_DEFINITIONS.find((t) => t.name === name);
   const args = withoutNulls(definition, request.params.arguments);
 
-  // A write tool that ignored an argument it does not know would report a change it never made.
-  if (requiredScope(name) === 'write') {
-    const refused = undeclaredArguments(definition, args);
-    if (refused) return { content: [{ type: 'text', text: refused }], isError: true };
-  }
+  // A write tool that ignored an argument it does not know would report a change it never made,
+  // and a read tool that ignored a filter would return more than was asked for.
+  const refused = undeclaredArguments(definition, args);
+  if (refused) return { content: [{ type: 'text', text: refused }], isError: true };
 
   // The handlers trust the types the schema names, so the schema is enforced before one runs.
   const invalid = invalidArguments(definition, args);
@@ -9110,7 +9350,9 @@ async function handleToolCall(
         text = await bwSearch(
           client,
           args?.search_term as string,
-          args?.object_type as string | undefined
+          args?.object_type as string | undefined,
+          { from: args?.changed_from as string | undefined, to: args?.changed_to as string | undefined },
+          args?.changed_from || args?.changed_to ? (await ensurePlatform(client)).platform : undefined,
         );
         break;
 
@@ -9503,7 +9745,8 @@ async function handleToolCall(
         text = await bwDelete(
           client,
           args?.object_type as string,
-          args?.object_name as string
+          args?.object_name as string,
+          args?.source_system as string | undefined,
         );
         break;
 
@@ -9615,6 +9858,15 @@ async function handleToolCall(
         );
         break;
 
+      case 'bw_get_program_variant':
+        text = await bwGetProgramVariant(
+          client,
+          args?.program as string,
+          args?.report_variant as string | undefined,
+          args?.format as 'text' | 'raw' | undefined ?? 'text',
+        );
+        break;
+
       case 'bw_list_requests':
         text = await bwListRequests(
           client,
@@ -9660,6 +9912,13 @@ async function handleToolCall(
           args?.adso_name as string,
           args?.mode as PlanningMode,
         );
+        break;
+
+      case 'bw_delete_adso_data_all':
+        text = await bwDeleteAdsoDataAll(args?.adso_name as string, {
+          confirm: args?.confirm as boolean | undefined,
+          deleteArchive: args?.delete_archive as boolean | undefined,
+        });
         break;
 
       case 'bw_delete_adso_data_selective':
@@ -10016,6 +10275,16 @@ async function handleToolCall(
         );
         break;
 
+      case 'bw_replicate_datasource':
+        text = await bwReplicateDatasource(client, {
+          datasourceName: args?.datasource_name as string,
+          sourceSystem: args?.source_system as string,
+          checkOnly: args?.check_only as boolean | undefined,
+          activate: args?.activate as boolean | undefined,
+          transport: args?.transport as string | undefined,
+        });
+        break;
+
       case 'bw_create_datasource':
         text = await bwCreateDatasource(
           client,
@@ -10024,6 +10293,7 @@ async function handleToolCall(
           args?.application_component as string,
           args?.hana_entity as string | undefined,
           args?.description as string | undefined,
+          args?.odp_name as string | undefined,
         );
         break;
 
@@ -10801,6 +11071,22 @@ async function handleToolCall(
         text = await bwCreateTransportTask(client, {
           transportRequest: args?.transport_request as string,
           user: args?.user as string,
+        });
+        break;
+
+      case 'bw_move_transport_objects':
+        text = await bwMoveTransportObjects(client, {
+          source: args?.source as string,
+          target: args?.target as string,
+          objects: args?.objects as TransportObjectRef[] | undefined,
+          allObjects: args?.all_objects as boolean | undefined,
+        });
+        break;
+
+      case 'bw_reassign_transport_task':
+        text = await bwReassignTransportTask(client, {
+          task: args?.task as string,
+          targetRequest: args?.target_request as string,
         });
         break;
 

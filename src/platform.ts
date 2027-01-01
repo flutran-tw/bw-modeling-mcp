@@ -323,6 +323,7 @@ const BW4_ONLY: Record<string, string> = {
   bw_activate_request: 'the BW/4HANA manage API (/sap/bw4/v1/manage)',
   bw_delete_request: 'the BW/4HANA manage API (/sap/bw4/v1/manage)',
   bw_set_adso_planning_mode: 'the BW/4HANA manage API (/sap/bw4/v1/manage)',
+  bw_delete_adso_data_all: 'the BW/4HANA manage API (/sap/bw4/v1/manage)',
   bw_delete_adso_data_selective: 'the BW/4HANA manage API (/sap/bw4/v1/manage)',
 
   // Push API — /sap/bw4/v1/push.
@@ -351,6 +352,10 @@ const BW4_ONLY: Record<string, string> = {
   bw_list_remodeling_requests: 'the remodeling monitor OData service (RV_C_RSCNVMONITOR_CDS)',
   bw_get_remodeling_request: 'the remodeling monitor OData service (RV_C_RSCNVMONITOR_CDS)',
   bw_run_remodeling: 'the remodeling monitor OData service (RV_C_RSCNVMONITOR_CDS)',
+
+  // Transport organizer actions of ADT, reassign since SAP_BASIS 7.53 and move since 7.56. Creating a task is older and works on classic.
+  bw_move_transport_objects: 'the move action of the ADT transport organizer, which SAP_BASIS 7.50 does not offer',
+  bw_reassign_transport_task: 'the reassign action of the ADT transport organizer, which SAP_BASIS 7.50 does not offer',
 
   // Business Process Flows — the services of the BPC 11 web client (/sap/bw/ina repository actions,
   // /sap/bw/cs). BPC 11 runs on BW/4HANA only; a classic release carries another BPC with another client.

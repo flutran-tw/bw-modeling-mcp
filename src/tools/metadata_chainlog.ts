@@ -6,6 +6,7 @@ import {
   durationSeconds,
   inListBatches,
   pickText,
+  pickTexts,
   type Row,
 } from './metadata_sql.js';
 import { chainRunLoadErrors } from './metadata_reqmess.js';
@@ -127,10 +128,7 @@ async function variantTexts(client: BwClient, variants: string[]): Promise<Map<s
         `SELECT variante, langu, txtlg FROM rspcvariantt WHERE variante IN (${batch})`,
         200,
       );
-      for (const v of new Set(rows.map((r) => r.VARIANTE))) {
-        const t = pickText(rows.filter((r) => r.VARIANTE === v), client);
-        if (t) texts.set(v, t);
-      }
+      for (const [v, t] of pickTexts(rows, 'VARIANTE', client)) texts.set(v, t);
     } catch {
       // A description is an enrichment; the technical name identifies the step.
     }

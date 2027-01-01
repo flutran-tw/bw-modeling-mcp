@@ -5,7 +5,8 @@ import {
   toDisplayName,
   formatStamp,
   inListBatches,
-  pickText as sharedPickText,
+  pickText,
+  pickTexts,
   type Row,
 } from './metadata_sql.js';
 
@@ -145,11 +146,6 @@ async function providerInfoArea(client: BwClient, provider: string): Promise<str
     }
   }
   return '';
-}
-
-/** The long text of an object in the logon language, falling back to English, then any. */
-function pickText(rows: Row[], client: { language?: string }, column = 'TXTLG'): string {
-  return sharedPickText(rows, client, column) ?? '';
 }
 
 // ── Variable resolution ─────────────────────────────────────────────────────
@@ -491,10 +487,7 @@ export async function readPlanningFunction(client: BwClient, funcName: string): 
     }))
     .sort((a, b) => a.position - b.position);
 
-  // English first, so a parameter labelled in several languages reads the same everywhere.
-  const paramLabels = new Map<string, string>();
-  for (const t of paramTexts.filter((t) => t.LANGU === 'E')) paramLabels.set(t.PARNM, t.TXTLG);
-  for (const t of paramTexts) if (!paramLabels.has(t.PARNM)) paramLabels.set(t.PARNM, t.TXTLG);
+  const paramLabels = pickTexts(paramTexts, 'PARNM', client);
 
   const out: string[] = [];
   out.push(`Planning Function: ${head.SRVNM}`);
@@ -615,8 +608,7 @@ export async function readPlanningSequence(client: BwClient, seqName: string): P
         `SELECT srvnm, txtlg, langu FROM rsplf_srvt WHERE srvnm IN (${batch}) AND objvers = 'A'`,
         200,
       );
-      for (const r of rows.filter((r) => r.LANGU === 'E')) functionTexts.set(r.SRVNM, r.TXTLG);
-      for (const r of rows) if (!functionTexts.has(r.SRVNM)) functionTexts.set(r.SRVNM, r.TXTLG);
+      for (const [srv, t] of pickTexts(rows, 'SRVNM', client)) functionTexts.set(srv, t);
     } catch {
       // Descriptions are an enrichment; the technical names carry the sequence.
     }

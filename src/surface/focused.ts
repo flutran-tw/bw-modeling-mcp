@@ -92,6 +92,7 @@ export const FOCUSED_TOOLS: FocusedToolSpec[] = [
       read('dest', 'bw_get_open_hub', 'open_hub_name'),
       read('rspc', 'bw_get_process_chain', 'chain_name'),
       read('process_variant', 'bw_get_process_variant', 'variant_name'),
+      read('program_variant', 'bw_get_program_variant', 'program'),
       read('alvl', 'bw_get_aggregation_level', 'aggregation_level_name'),
       read('plse', 'bw_get_planning_function', 'planning_function_name'),
       read('plsq', 'bw_get_planning_sequence', 'planning_sequence_name'),
@@ -159,11 +160,12 @@ export const FOCUSED_TOOLS: FocusedToolSpec[] = [
   {
     name: 'bw_data',
     discriminator: 'operation',
-    purpose: 'Work with data rather than definitions: filter values, DataSource preview, push into a write-interface aDSO, selective deletion, save an Analysis for Office workbook.',
+    purpose: 'Work with data rather than definitions: filter values, DataSource preview, push into a write-interface aDSO, empty an aDSO or delete selectively, save an Analysis for Office workbook.',
     members: [
       op('filter_values', 'bw_get_filter_values'),
       op('preview_datasource', 'bw_preview_datasource'),
       op('push', 'bw_push_data'),
+      op('delete_all', 'bw_delete_adso_data_all'),
       op('delete_selective', 'bw_delete_adso_data_selective'),
       op('save_afo_workbook', 'bw_save_afo_workbook'),
     ],
@@ -262,9 +264,10 @@ export const FOCUSED_TOOLS: FocusedToolSpec[] = [
   {
     name: 'bw_write_datasource',
     discriminator: 'operation',
-    purpose: 'Create a DataSource, set its fields, change its delta process.',
+    purpose: 'Create a DataSource, replicate it from its source, set its fields, change its delta process.',
     members: [
       op('create', 'bw_create_datasource'),
+      op('replicate', 'bw_replicate_datasource'),
       op('set_fields', 'bw_set_datasource_fields'),
       op('change_delta', 'bw_change_datasource_delta'),
     ],
@@ -386,12 +389,14 @@ export const FOCUSED_TOOLS: FocusedToolSpec[] = [
   {
     name: 'bw_manage',
     discriminator: 'operation',
-    purpose: 'Repository management: InfoAreas, moving objects, package and transport assignment, transport tasks.',
+    purpose: 'Repository management: InfoAreas, moving objects, package and transport assignment, transport tasks and the objects recorded on them.',
     members: [
       op('create_infoarea', 'bw_create_infoarea'),
       op('move_object', 'bw_move_object'),
       op('change_package', 'bw_change_package'),
       op('create_transport_task', 'bw_create_transport_task'),
+      op('move_transport_objects', 'bw_move_transport_objects'),
+      op('reassign_transport_task', 'bw_reassign_transport_task'),
       op('changeable_transports', 'bw_list_changeable_transports'),
     ],
   },
