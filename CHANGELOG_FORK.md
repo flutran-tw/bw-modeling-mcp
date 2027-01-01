@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.4.0~franzz1] - 2027-01-01
+
+- Merge upstream v2.4.0 into bw-migration (search by change date `changed_from`/`changed_to`, hierarchy `node_type: "subtree"` and time-dependent node validity, `bw_get_program_variant`, `bw_delete_adso_data_all`, ODP DataSources and `bw_replicate_datasource`, `bw_move_transport_objects`/`bw_reassign_transport_task`, descriptions in the logon language on classic metadata reads, axios/hono/node-forge advisories).
+- Impact: read tools now refuse parameters they do not declare (before, they were ignored). Checked every call shape argo's `bw-audit` sends (`bw_find` metadata_tables/system_profile/source_systems/search/afo_workbooks, `bw_read` area/trcs/adso/hcpr/query/variable/alvl/iobj/rsds): none is refused.
+- Conflicts in `src/tools/metadata_sql.ts`, `metadata_planning.ts` and `metadata_chainlog.ts`: our logon-language `pickText` and upstream's new one do the same thing. Took upstream's (adds `langColumn` and `pickTexts`) and dropped our copy and the `sharedPickText` wrapper in planning; the planning callers already take `pickText`'s result as is upstream.
+- Conflict in `src/tools/metadata_tables.ts` (imports): kept our `metadata_amdp`/`metadata_3x` imports and added upstream's `program_variant` import.
+- No other fork-side adaptation needed. The 3.x reads (UPDR/ISTS/ISFS/ISTD), the AMDP read, the RSFOBUEV000 formula block, the flutran-tw repository URLs in README and package.json and standard certs are untouched. `npm install && npm run build` and `npm test` (16/16) pass.
+
 ## [2.3.0~franzz2] - 2026-12-29
 
 - `bw_find` operation=metadata_tables `TRFN` now prints the text of formula rules. Formula steps have a row in RSTRANSTEPROUT (KIND `FORMULA`) but no source in RSAABAP: the formula builder keeps the text in RSFOBUEV000.FORMULA, keyed by FORMID = that CODEID. They are listed in the Routines section as `FORMULA (rule n, step m, code id …)`. Read-only; a release without the table logs it and carries on.
